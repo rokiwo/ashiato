@@ -2144,6 +2144,10 @@
     return '';
   }
 
+  function isFlyerPromoEvent(text) {
+    return /ポイント\d*倍|デー$|セール$|割引|％OFF|%OFF|％引|%引|全品|キャンペーン|会員|カード|市$|特価デー|感謝デー|チャージ|抽選/i.test(String(text || '').trim());
+  }
+
   function parseFlyerCodeBlock(rawText) {
     const cleanedText = String(rawText || '')
       .replace(/^```[a-zA-Z]*\s*/gm, '')
@@ -2228,7 +2232,8 @@
           rangeNote: currentRangeNote,
           name,
           priceNote,
-          selected: false
+          addCal: false,
+          addShop: false
         });
       }
     }
@@ -2289,13 +2294,21 @@
     const commitBtn = document.getElementById('hubFlyerCommitBtn');
     if (!listEl) return;
 
-    const selectedCount = flyerState.items.filter((it) => it.selected).length;
-    if (cntEl) cntEl.textContent = `${selectedCount}件選択中`;
+    const calCount = flyerState.items.filter((it) => it.addCal).length;
+    const shopCount = flyerState.items.filter((it) => it.addShop).length;
+    const anyCount = calCount + shopCount;
+    if (cntEl) cntEl.textContent = `📅 ${calCount}件 ／ 🛒 ${shopCount}品`;
     if (commitBtn) {
-      commitBtn.disabled = selectedCount === 0;
-      commitBtn.textContent = selectedCount > 0
-        ? `✅ 選んだ ${selectedCount} 件をカレンダーへ登録`
-        : '✅ 登録したい内容をタップして選んでください';
+      commitBtn.disabled = anyCount === 0;
+      if (calCount > 0 && shopCount > 0) {
+        commitBtn.textContent = `✅ カレンダー ${calCount}件・買い物 ${shopCount}品 を登録`;
+      } else if (calCount > 0) {
+        commitBtn.textContent = `✅ カレンダーへ ${calCount}件 を登録`;
+      } else if (shopCount > 0) {
+        commitBtn.textContent = `✅ 買い物リストへ ${shopCount}品 を登録`;
+      } else {
+        commitBtn.textContent = '✅ 登録したい内容をタップして選んでください';
+      }
     }
 
     const groups = new Map();
@@ -2309,13 +2322,18 @@
       <div class="flyer-date-group">
         <div class="flyer-date-head">📅 ${escapeHtml(formatFlyerDateLabel(grp.date, grp.rangeNote))}</div>
         ${grp.items.map((it) => `
-          <button type="button" class="flyer-pick-card ${it.selected ? 'selected' : ''}" data-flyer-id="${escapeHtml(it.id)}">
-            <span class="flyer-pick-chk">${it.selected ? '✓' : ''}</span>
-            <div class="flyer-pick-body">
-              <div class="flyer-pick-name">${escapeHtml(it.name)}</div>
-              ${it.priceNote ? `<div class="flyer-pick-price">${escapeHtml(it.priceNote)}</div>` : ''}
-            </div>
-          </button>
+          <div class="flyer-pick-card ${it.addCal ? 'selected' : (it.addShop ? 'shop-only' : '')}">
+            <button type="button" class="flyer-pick-main" data-flyer-cal-id="${escapeHtml(it.id)}">
+              <span class="flyer-pick-chk">${it.addCal ? '✓' : ''}</span>
+              <div class="flyer-pick-body">
+                <div class="flyer-pick-name">${escapeHtml(it.name)}</div>
+                ${it.priceNote ? `<div class="flyer-pick-price">${escapeHtml(it.priceNote)}</div>` : ''}
+              </div>
+            </button>
+            <button type="button" class="flyer-shop-pill ${it.addShop ? 'on' : ''}" data-flyer-shop-id="${escapeHtml(it.id)}" title="買い物リストに追加するか切替">
+              <span>🛒</span><span>${it.addShop ? '買う' : '買物OFF'}</span>
+            </button>
+          </div>
         `).join('')}
       </div>
     `).join('');
@@ -2346,50 +2364,35 @@
   }
 
   async function commitSelectedFlyerItems() {
-    const picked = flyerState.items.filter((it) => it.selected);
-    if (picked.length === 0) return;
+    const calPicked = flyerState.items.filter((it) => it.addCal);
+    const shopPicked = flyerState.items.filter((it) => it.addShop);
+    if (calPicked.length === 0 && shopPicked.length === 0) return;
 
     const selVal = document.getElementById('hubFlyerStoreSelect').value || 'cat_super_halows';
     const groupByDate = document.getElementById('hubFlyerGroupByDateChk').checked;
-    const alsoShopping = document.getElementById('hubFlyerAlsoShoppingChk').checked;
 
     const cfg = loadHubConfig();
     const myPid = getActivePartnerId(cfg);
-    const pStore = await ensurePaircalStore();
-    if (!Array.isArray(pStore.categories) || pStore.categories.length === 0) {
-      pStore.categories = [
-        { id: 'shared', label: '二人予定', shortLabel: '二人予定', icon: '💕', accentColor: '#FF8FAB', bgColor: '#FFE5EC', textColor: '#9E2A47', borderColor: '#FFC2D1', order: 1 },
-        { id: 'partnerA', label: 'ゆうと予定', shortLabel: 'ゆうと予定', icon: '🐻', accentColor: '#56CFE1', bgColor: '#E2F9FC', textColor: '#136370', borderColor: '#A9E9F2', order: 2 },
-        { id: 'partnerB', label: 'さや予定', shortLabel: 'さや予定', icon: '🐰', accentColor: '#B388EB', bgColor: '#F3EAFF', textColor: '#59318F', borderColor: '#DEC9FC', order: 3 }
-      ];
-    }
+    let createdCount = 0;
+    let targetCatLabel = 'ハローズ特売';
 
-    let targetCat = null;
-    if (selVal.startsWith('__new__:')) {
-      const newStoreName = selVal.slice('__new__:'.length).trim() || 'スーパー';
-      targetCat = {
-        id: 'cat_super_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
-        label: newStoreName + '特売',
-        shortLabel: newStoreName.slice(0, 6),
-        icon: '🛒',
-        accentColor: '#F97316',
-        bgColor: '#FFF7ED',
-        textColor: '#9A3412',
-        borderColor: '#FDBA74',
-        order: pStore.categories.length + 1,
-        isSupermarket: true,
-        supermarketName: newStoreName,
-        supermarketAliases: []
-      };
-      pStore.categories.push(targetCat);
-      pStore.categoriesUpdatedAt = new Date().toISOString();
-    } else {
-      targetCat = pStore.categories.find((c) => c && c.id === selVal);
-      if (!targetCat) {
+    if (calPicked.length > 0) {
+      const pStore = await ensurePaircalStore();
+      if (!Array.isArray(pStore.categories) || pStore.categories.length === 0) {
+        pStore.categories = [
+          { id: 'shared', label: '二人予定', shortLabel: '二人予定', icon: '💕', accentColor: '#FF8FAB', bgColor: '#FFE5EC', textColor: '#9E2A47', borderColor: '#FFC2D1', order: 1 },
+          { id: 'partnerA', label: 'ゆうと予定', shortLabel: 'ゆうと予定', icon: '🐻', accentColor: '#56CFE1', bgColor: '#E2F9FC', textColor: '#136370', borderColor: '#A9E9F2', order: 2 },
+          { id: 'partnerB', label: 'さや予定', shortLabel: 'さや予定', icon: '🐰', accentColor: '#B388EB', bgColor: '#F3EAFF', textColor: '#59318F', borderColor: '#DEC9FC', order: 3 }
+        ];
+      }
+
+      let targetCat = null;
+      if (selVal.startsWith('__new__:')) {
+        const newStoreName = selVal.slice('__new__:'.length).trim() || 'スーパー';
         targetCat = {
-          id: 'cat_super_halows',
-          label: 'ハローズ特売',
-          shortLabel: 'ハローズ',
+          id: 'cat_super_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+          label: newStoreName + '特売',
+          shortLabel: newStoreName.slice(0, 6),
           icon: '🛒',
           accentColor: '#F97316',
           bgColor: '#FFF7ED',
@@ -2397,95 +2400,113 @@
           borderColor: '#FDBA74',
           order: pStore.categories.length + 1,
           isSupermarket: true,
-          supermarketName: 'ハローズ',
-          supermarketAliases: ['はろーず', 'HALOWS', 'ハローズ特売']
+          supermarketName: newStoreName,
+          supermarketAliases: []
         };
         pStore.categories.push(targetCat);
         pStore.categoriesUpdatedAt = new Date().toISOString();
+      } else {
+        targetCat = pStore.categories.find((c) => c && c.id === selVal);
+        if (!targetCat) {
+          targetCat = {
+            id: 'cat_super_halows',
+            label: 'ハローズ特売',
+            shortLabel: 'ハローズ',
+            icon: '🛒',
+            accentColor: '#F97316',
+            bgColor: '#FFF7ED',
+            textColor: '#9A3412',
+            borderColor: '#FDBA74',
+            order: pStore.categories.length + 1,
+            isSupermarket: true,
+            supermarketName: 'ハローズ',
+            supermarketAliases: ['はろーず', 'HALOWS', 'ハローズ特売']
+          };
+          pStore.categories.push(targetCat);
+          pStore.categoriesUpdatedAt = new Date().toISOString();
+        }
       }
-    }
+      targetCatLabel = targetCat.label || 'ハローズ特売';
 
-    const nowIso = new Date().toISOString();
-    let createdCount = 0;
-
-    if (groupByDate) {
-      const byDay = new Map();
-      picked.forEach((it) => {
-        const k = it.date;
-        if (!byDay.has(k)) byDay.set(k, { date: it.date, items: [] });
-        byDay.get(k).items.push(it);
-      });
-      byDay.forEach((grp) => {
-        const titleParts = grp.items.map((x) => {
-          const shortPrice = x.priceNote ? x.priceNote.replace(/[（(][^）)]*[）)]/g, '').trim() : '';
-          return shortPrice && shortPrice.length <= 10 ? `${x.name}(${shortPrice})` : x.name;
+      const nowIso = new Date().toISOString();
+      if (groupByDate) {
+        const byDay = new Map();
+        calPicked.forEach((it) => {
+          const k = it.date;
+          if (!byDay.has(k)) byDay.set(k, { date: it.date, items: [] });
+          byDay.get(k).items.push(it);
         });
-        const title = titleParts.join('・');
-        const memo = grp.items.map((x) => {
-          const extra = [x.priceNote, x.rangeNote].filter(Boolean).join(' / ');
-          return `・${x.name}${extra ? '：' + extra : ''}`;
-        }).join('\n');
-        const evId = 'flyer_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-        pStore.events[evId] = {
-          id: evId,
-          date: grp.date,
-          title,
-          categoryId: targetCat.id,
-          color: targetCat.accentColor || '#F97316',
-          isAllDay: true,
-          memo,
-          isTask: false,
-          isShoppingItem: false,
-          notifyTarget: 'both',
-          googleCalSynced: false,
-          createdBy: myPid,
-          createdAt: nowIso,
-          updatedAt: nowIso
-        };
-        createdCount++;
-      });
-    } else {
-      picked.forEach((it) => {
-        const shortPrice = it.priceNote ? it.priceNote.replace(/[（(][^）)]*[）)]/g, '').trim() : '';
-        const title = shortPrice && shortPrice.length <= 12 ? `${it.name} ${shortPrice}` : it.name;
-        const memo = [it.priceNote, it.rangeNote].filter(Boolean).join(' / ');
-        const evId = 'flyer_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-        pStore.events[evId] = {
-          id: evId,
-          date: it.date,
-          title,
-          categoryId: targetCat.id,
-          color: targetCat.accentColor || '#F97316',
-          isAllDay: true,
-          memo,
-          isTask: false,
-          isShoppingItem: false,
-          notifyTarget: 'both',
-          googleCalSynced: false,
-          createdBy: myPid,
-          createdAt: nowIso,
-          updatedAt: nowIso
-        };
-        createdCount++;
-      });
-    }
+        byDay.forEach((grp) => {
+          const titleParts = grp.items.map((x) => {
+            const shortPrice = x.priceNote ? x.priceNote.replace(/[（(][^）)]*[）)]/g, '').trim() : '';
+            return shortPrice && shortPrice.length <= 10 ? `${x.name}(${shortPrice})` : x.name;
+          });
+          const title = titleParts.join('・');
+          const memo = grp.items.map((x) => {
+            const extra = [x.priceNote, x.rangeNote].filter(Boolean).join(' / ');
+            return `・${x.name}${extra ? '：' + extra : ''}`;
+          }).join('\n');
+          const evId = 'flyer_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+          pStore.events[evId] = {
+            id: evId,
+            date: grp.date,
+            title,
+            categoryId: targetCat.id,
+            color: targetCat.accentColor || '#F97316',
+            isAllDay: true,
+            memo,
+            isTask: false,
+            isShoppingItem: false,
+            notifyTarget: 'both',
+            googleCalSynced: false,
+            createdBy: myPid,
+            createdAt: nowIso,
+            updatedAt: nowIso
+          };
+          createdCount++;
+        });
+      } else {
+        calPicked.forEach((it) => {
+          const shortPrice = it.priceNote ? it.priceNote.replace(/[（(][^）)]*[）)]/g, '').trim() : '';
+          const title = shortPrice && shortPrice.length <= 12 ? `${it.name} ${shortPrice}` : it.name;
+          const memo = [it.priceNote, it.rangeNote].filter(Boolean).join(' / ');
+          const evId = 'flyer_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+          pStore.events[evId] = {
+            id: evId,
+            date: it.date,
+            title,
+            categoryId: targetCat.id,
+            color: targetCat.accentColor || '#F97316',
+            isAllDay: true,
+            memo,
+            isTask: false,
+            isShoppingItem: false,
+            notifyTarget: 'both',
+            googleCalSynced: false,
+            createdBy: myPid,
+            createdAt: nowIso,
+            updatedAt: nowIso
+          };
+          createdCount++;
+        });
+      }
 
-    await savePaircalStore(pStore);
+      await savePaircalStore(pStore);
+    }
 
     let addedShopCount = 0;
-    if (alsoShopping) {
-      const eventOnlyRe = /ポイント\d*倍|デー$|セール$|割引$|全品|キャンペーン|会員|カード/;
-      for (const it of picked) {
-        if (eventOnlyRe.test(String(it.name || '').trim())) continue;
-        await handleHomeAddShopping(it.name, { silent: true, silentDup: true });
-        addedShopCount++;
-      }
+    for (const it of shopPicked) {
+      await handleHomeAddShopping(it.name, { silent: true, silentDup: true });
+      addedShopCount++;
     }
 
     document.getElementById('hubFlyerModal').hidden = true;
     await refreshCalendarCard(false);
-    notifyPaircalStoreChanged(false);
-    showToast(`✅ 「${targetCat.label}」へ ${createdCount} 件登録しました！${addedShopCount > 0 ? `（買い物リストへ ${addedShopCount} 品追加）` : ''}`);
+    notifyPaircalStoreChanged(createdCount === 0);
+    const parts = [];
+    if (createdCount > 0) parts.push(`「${targetCatLabel}」へ ${createdCount}件`);
+    if (addedShopCount > 0) parts.push(`買い物リストへ ${addedShopCount}品`);
+    showToast(`✅ ${parts.join('・')} 登録しました！`);
   }
 
   async function init() {
@@ -2609,27 +2630,48 @@
     const flyerItemList = document.getElementById('hubFlyerItemList');
     if (flyerItemList) {
       flyerItemList.addEventListener('click', (e) => {
-        const card = e.target.closest('[data-flyer-id]');
-        if (!card) return;
-        const id = card.dataset.flyerId;
-        const target = flyerState.items.find((it) => it.id === id);
-        if (target) {
-          target.selected = !target.selected;
-          renderFlyerSelectList();
+        const shopBtn = e.target.closest('[data-flyer-shop-id]');
+        if (shopBtn) {
+          const target = flyerState.items.find((it) => it.id === shopBtn.dataset.flyerShopId);
+          if (target) {
+            target.addShop = !target.addShop;
+            renderFlyerSelectList();
+          }
+          return;
+        }
+        const calBtn = e.target.closest('[data-flyer-cal-id]');
+        if (calBtn) {
+          const target = flyerState.items.find((it) => it.id === calBtn.dataset.flyerCalId);
+          if (target) {
+            target.addCal = !target.addCal;
+            if (target.addCal) {
+              // イベント系（ポイント倍デー等）はカレンダーのみ、通常品は買い物も自動ON（右ボタンで個別変更OK）
+              target.addShop = !isFlyerPromoEvent(target.name);
+            } else {
+              target.addShop = false;
+            }
+            renderFlyerSelectList();
+          }
         }
       });
     }
     const flyerSelectAllBtn = document.getElementById('hubFlyerSelectAllBtn');
     if (flyerSelectAllBtn) {
       flyerSelectAllBtn.addEventListener('click', () => {
-        flyerState.items.forEach((it) => { it.selected = true; });
+        flyerState.items.forEach((it) => {
+          it.addCal = true;
+          it.addShop = !isFlyerPromoEvent(it.name);
+        });
         renderFlyerSelectList();
       });
     }
     const flyerClearAllBtn = document.getElementById('hubFlyerClearAllBtn');
     if (flyerClearAllBtn) {
       flyerClearAllBtn.addEventListener('click', () => {
-        flyerState.items.forEach((it) => { it.selected = false; });
+        flyerState.items.forEach((it) => {
+          it.addCal = false;
+          it.addShop = false;
+        });
         renderFlyerSelectList();
       });
     }
@@ -3179,27 +3221,32 @@
       });
     }
 
-    // 📜 GASコードのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
+    // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.0.2',
+        url: './gas/ashiato_main_gas.gs?v=8.0.10',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.0.2',
+        url: './gas/paircal_sync_gas.gs?v=8.0.10',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
+      },
+      skill: {
+        url: './gas/paircal_gemini_unified_skill.md?v=8.0.10',
+        filename: 'paircal_gemini_unified_skill.md',
+        label: 'Gemini統合スキル'
       }
     };
-    const gasCodeCache = { main: '', paircal: '' };
+    const gasCodeCache = { main: '', paircal: '', skill: '' };
 
     async function fetchGasCode(kind) {
       const info = GAS_SOURCES[kind];
       if (!info) return '';
       if (gasCodeCache[kind]) return gasCodeCache[kind];
       const res = await fetch(info.url, { method: 'GET' });
-      if (!res.ok) throw new Error('GASコードの取得に失敗しました');
+      if (!res.ok) throw new Error('コードの取得に失敗しました');
       const txt = await res.text();
       gasCodeCache[kind] = txt;
       return txt;
@@ -3211,6 +3258,7 @@
         if (gasCodeAcc.open) {
           fetchGasCode('main').catch(() => {});
           fetchGasCode('paircal').catch(() => {});
+          fetchGasCode('skill').catch(() => {});
         }
       });
     }

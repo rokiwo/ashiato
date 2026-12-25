@@ -1800,22 +1800,39 @@ body {
   border: 1.5px solid #E2E8F0;
   background: #FFFFFF;
   border-radius: 14px;
-  padding: 10px 12px;
+  padding: 8px 10px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
-}
-
-.flyer-pick-card:active {
-  transform: scale(0.985);
+  gap: 8px;
+  transition: border-color 0.14s ease, background 0.14s ease;
 }
 
 .flyer-pick-card.selected {
   border-color: #F97316;
   background: #FFF7ED;
-  box-shadow: 0 2px 8px rgba(249, 115, 22, 0.15);
+  box-shadow: 0 2px 8px rgba(249, 115, 22, 0.14);
+}
+
+.flyer-pick-card.shop-only {
+  border-color: #10B981;
+  background: #ECFDF5;
+}
+
+.flyer-pick-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.flyer-pick-main:active {
+  transform: scale(0.99);
 }
 
 .flyer-pick-chk {
@@ -1825,7 +1842,7 @@ body {
   border: 2px solid #CBD5E1;
   background: #FFFFFF;
   color: #FFFFFF;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 900;
   display: inline-flex;
   align-items: center;
@@ -1844,18 +1861,46 @@ body {
 }
 
 .flyer-pick-name {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 900;
   color: #0F172A;
   word-break: break-word;
 }
 
 .flyer-pick-price {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
   color: #C2410C;
   margin-top: 2px;
   word-break: break-word;
+}
+
+.flyer-shop-pill {
+  flex-shrink: 0;
+  border: 1.5px solid #CBD5E1;
+  background: #F8FAFC;
+  color: #64748B;
+  border-radius: 999px;
+  padding: 5px 9px;
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  transition: all 0.14s ease;
+}
+
+.flyer-shop-pill:active {
+  transform: scale(0.94);
+}
+
+.flyer-shop-pill.on {
+  border-color: #059669;
+  background: #059669;
+  color: #FFFFFF;
+  box-shadow: 0 2px 6px rgba(5, 150, 105, 0.25);
 }
 
 .flyer-options {

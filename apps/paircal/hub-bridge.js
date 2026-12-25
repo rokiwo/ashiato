@@ -120,7 +120,7 @@
     #hubPcTopIcons {
       display: inline-flex;
       align-items: center;
-      gap: 4px;
+      gap: 3px;
       flex-shrink: 0;
     }
     #hubPcQuickStrip {
@@ -175,9 +175,9 @@
       color: #FFFFFF;
     }
     .hub-pc-ico-btn {
-      width: 28px;
-      height: 28px;
-      border-radius: 9px;
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
       border: 1px solid #E2E8F0;
       background: #FFFFFF;
       color: #334155;
@@ -190,15 +190,22 @@
       box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
     }
     html.is-ios .hub-pc-ico-btn {
-      width: 26px;
-      height: 26px;
+      width: 25px;
+      height: 25px;
     }
     .hub-pc-ico-btn:active {
       transform: scale(0.92);
     }
     .hub-pc-ico-btn svg {
-      width: 15px;
-      height: 15px;
+      width: 14px;
+      height: 14px;
+    }
+    @keyframes hubPcSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .hub-pc-ico-btn.spinning svg {
+      animation: hubPcSpin 0.65s linear;
     }
 
     /* 5. ⋯ 補助メニューポップオーバー（#root外に配置） */
@@ -382,11 +389,29 @@
         rightGroup.setAttribute('data-hub-hide', '1');
       }
 
-      // 1段目右側：3つのコンパクトアイコン（🔍・☰・⋯）のみ配置 → 絶対に右端がはみ出ない
+      // 1段目右側：4つのスリムアイコン（🔄・🔍・☰・⋯、合計約112px → 320px端末でも見切れゼロ）
       let topIcons = document.getElementById('hubPcTopIcons');
       if (!topIcons) {
         topIcons = document.createElement('div');
         topIcons.id = 'hubPcTopIcons';
+
+        // 今すぐ同期ボタン（自動更新に加えてワンタップ手動更新も可能）
+        const syncQuickBtn = document.createElement('button');
+        syncQuickBtn.type = 'button';
+        syncQuickBtn.id = 'hubPcSyncBtn';
+        syncQuickBtn.className = 'hub-pc-ico-btn';
+        syncQuickBtn.title = '今すぐ同期（自動更新も有効）';
+        syncQuickBtn.setAttribute('aria-label', '今すぐ同期');
+        syncQuickBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>';
+        syncQuickBtn.addEventListener('click', () => {
+          syncQuickBtn.classList.remove('spinning');
+          void syncQuickBtn.offsetWidth;
+          syncQuickBtn.classList.add('spinning');
+          setTimeout(() => syncQuickBtn.classList.remove('spinning'), 700);
+          const nativeSync = findBtnByTitleIncludes('クラウド同期');
+          if (nativeSync) nativeSync.click();
+          else window.postMessage({ type: 'hub:paircal-action', action: 'sync-now' }, '*');
+        });
 
         // 検索ボタン
         const searchBtn = document.createElement('button');
@@ -431,6 +456,7 @@
           else openMoreMenu();
         });
 
+        topIcons.appendChild(syncQuickBtn);
         topIcons.appendChild(searchBtn);
         topIcons.appendChild(viewBtn);
         topIcons.appendChild(moreBtn);
