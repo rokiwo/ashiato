@@ -6971,32 +6971,31 @@ details.kf-details[open] summary::after {
       const curBank = existing ? existing.linkedBankAccountId : (banks[0] ? banks[0].id : '');
       const todayStr = CardBilling.todayYMD();
       const existingSummary = existing ? CardBilling.getCardSummary(existing, state.store.transactions, todayStr) : null;
-      const hasPendingClosed = Boolean(
-        existingSummary &&
-        (existingSummary.closedTotalAmount > 0 || existingSummary.lastClosedCycle.paymentDate > todayStr)
-      );
+      const closedCycleForEdit =
+        (existingSummary && existingSummary.billedGroups[0] && existingSummary.billedGroups[0].cycle) ||
+        (existingSummary && existingSummary.dueGroups[0] && existingSummary.dueGroups[0].cycle) ||
+        (existingSummary ? existingSummary.lastClosedCycle : null);
+      const closedPayDatePassed = Boolean(closedCycleForEdit && closedCycleForEdit.paymentDate <= todayStr);
 
       content =
         '<form id="kf-modal-card-form">' +
           '<input type="hidden" name="id" value="' + esc(existing ? existing.id : '') + '"/>' +
           (existing
             ? '<div style="background:var(--orange-soft);border:1.5px solid #FED7AA;border-radius:13px;padding:12px;margin-bottom:14px;">' +
-                '<div style="font-size:12.5px;font-weight:900;color:var(--navy);margin-bottom:8px;">✏️ 引き落とし前の使用額を編集</div>' +
-                (hasPendingClosed
-                  ? '<div class="kf-grid-2">' +
-                      '<div class="kf-field" style="margin:0;">' +
-                        '<label>次回確定分（' + esc(fmtDateShort(existingSummary.nextPaymentDate)) + '引落）</label>' +
-                        '<input type="number" inputmode="numeric" id="kf-card-edit-closed" name="editClosed" class="kf-input num" min="0" value="' + esc(existingSummary.closedTotalAmount) + '"/>' +
-                      '</div>' +
-                      '<div class="kf-field" style="margin:0;">' +
-                        '<label>締め日以降（' + esc(fmtDateShort(existingSummary.currentOpenCycle.closingDate)) + '締め）</label>' +
-                        '<input type="number" inputmode="numeric" id="kf-card-edit-post" name="editPost" class="kf-input num" min="0" value="' + esc(existingSummary.postClosingAmount) + '"/>' +
-                      '</div>' +
-                    '</div>'
-                  : '<div class="kf-field" style="margin:0;">' +
-                      '<label>現在の使用額（' + esc(fmtDateShort(existingSummary.currentOpenCycle.closingDate)) + '締め → ' + esc(fmtDateShort(existingSummary.currentOpenCycle.paymentDate)) + '引落）</label>' +
-                      '<input type="number" inputmode="numeric" id="kf-card-edit-post" name="editPost" class="kf-input num" min="0" value="' + esc(existingSummary.postClosingAmount) + '"/>' +
-                    '</div>') +
+                '<div style="font-size:12.5px;font-weight:900;color:var(--navy);margin-bottom:8px;">✏️ カード請求額を修正（確定分・今月分）</div>' +
+                '<div class="kf-grid-2">' +
+                  '<div class="kf-field" style="margin:0;">' +
+                    '<label>確定分（' + esc(fmtDateShort(closedCycleForEdit ? closedCycleForEdit.paymentDate : existingSummary.nextPaymentDate)) + '引落' + (closedPayDatePassed ? '済/予定' : '') + '）</label>' +
+                    '<input type="number" inputmode="numeric" id="kf-card-edit-closed" name="editClosed" class="kf-input num" min="0" value="' + esc(existingSummary.closedTotalAmount) + '"/>' +
+                  '</div>' +
+                  '<div class="kf-field" style="margin:0;">' +
+                    '<label>今月分（' + esc(fmtDateShort(existingSummary.currentOpenCycle.closingDate)) + '締め）</label>' +
+                    '<input type="number" inputmode="numeric" id="kf-card-edit-post" name="editPost" class="kf-input num" min="0" value="' + esc(existingSummary.postClosingAmount) + '"/>' +
+                  '</div>' +
+                '</div>' +
+                (closedPayDatePassed
+                  ? '<div class="kf-row-sub" style="margin-top:6px;white-space:normal;">※ 引落日を過ぎた確定分を修正した場合は、自動引落せず確定欄に反映します（必要なタイミングで「今すぐ確定分を引落」から精算できます）。</div>'
+                  : '') +
                 '<div style="margin-top:10px;">' +
                   '<input type="hidden" name="cardReflectInBudget" id="kf-card-reflect-val" value="1"/>' +
                   '<div class="kf-segment" id="kf-card-reflect-seg" style="margin-bottom:6px;background:rgba(255,255,255,0.7);">' +
@@ -9093,7 +9092,7 @@ details.kf-details[open] summary::after {
           return cardObj;
         });
 
-        // Apply pre-withdrawal amount adjustments if user edited 次回確定分 / 締め日以降の利用額
+        // Apply billing adjustments for BOTH 確定分 and 今月分（締め日以降）at any day of month
         if (cardObj) {
           const curSum = CardBilling.getCardSummary(cardObj, nextTxs, today);
           const editClosedRaw = fd.get('editClosed');
@@ -9103,11 +9102,21 @@ details.kf-details[open] summary::after {
           if (editClosedRaw !== null && editClosedRaw !== '') {
             const targetClosed = Math.max(0, Math.round(Number(editClosedRaw) || 0));
             const diffClosed = targetClosed - curSum.closedTotalAmount;
-            const targetClosedDate =
-              (curSum.billedGroups[0] && curSum.billedGroups[0].cycle.closingDate) ||
-              (curSum.dueGroups[0] && curSum.dueGroups[0].cycle.closingDate) ||
-              (curSum.lastClosedCycle.paymentDate > today ? curSum.lastClosedCycle.closingDate : null);
+            const targetClosedCycle =
+              (curSum.billedGroups[0] && curSum.billedGroups[0].cycle) ||
+              (curSum.dueGroups[0] && curSum.dueGroups[0].cycle) ||
+              curSum.lastClosedCycle;
+            const targetClosedDate = targetClosedCycle ? targetClosedCycle.closingDate : null;
             if (diffClosed !== 0 && targetClosedDate) {
+              // If the cycle's paymentDate has already arrived/passed, keep it in billedGroups
+              // (do not auto-withdraw immediately on save; user can settle via 「今すぐ確定分を引落」)
+              if (targetClosedCycle.paymentDate <= today) {
+                const sc = Array.isArray(cardObj.settledCycles) ? cardObj.settledCycles.slice() : [];
+                if (sc.indexOf(targetClosedCycle.cycleKey) < 0) {
+                  sc.push(targetClosedCycle.cycleKey);
+                  cardObj.settledCycles = sc;
+                }
+              }
               nextTxs.unshift({
                 id: 'tx-card-adj-closed-' + Date.now(),
                 type: 'expense',
@@ -9128,15 +9137,26 @@ details.kf-details[open] summary::after {
             const targetPost = Math.max(0, Math.round(Number(editPostRaw) || 0));
             const diffPost = targetPost - curSum.postClosingAmount;
             if (diffPost !== 0) {
+              // On the closing day itself, date === lastClosedCycle.closingDate would fall into closed;
+              // shift to closingDate + 1 day so 今月分 adjustment ALWAYS lands in currentOpenCycle.
+              let postTargetDate = today;
+              if (curSum.lastClosedCycle && today <= curSum.lastClosedCycle.closingDate) {
+                const parts = curSum.lastClosedCycle.closingDate.split('-').map(Number);
+                const dNext = new Date(parts[0], parts[1] - 1, parts[2] + 1);
+                postTargetDate =
+                  dNext.getFullYear() + '-' +
+                  String(dNext.getMonth() + 1).padStart(2, '0') + '-' +
+                  String(dNext.getDate()).padStart(2, '0');
+              }
               nextTxs.unshift({
                 id: 'tx-card-adj-post-' + (Date.now() + 1),
                 type: 'expense',
-                date: today,
+                date: postTargetDate,
                 amount: diffPost,
                 fromAccountId: cardObj.id,
                 category: '残高調整',
                 subCategory: '残高調整',
-                description: name + ' 締め後利用額の修正',
+                description: name + ' 今月利用額の修正',
                 excludeFromBudget: excludeCardAdjFromBudget,
                 source: 'balance-adjust',
                 createdAt: new Date().toISOString()
