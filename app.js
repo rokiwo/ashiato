@@ -469,6 +469,39 @@
     saveKakeiSettingsObj(kSettings, cfg.owner);
   }
 
+  let confirmResolveFn = null;
+  function showHubConfirm(message, okLabel = '削除する') {
+    const bg = document.getElementById('hubConfirmModal');
+    const msgEl = document.getElementById('hubConfirmMsg');
+    const okBtn = document.getElementById('hubConfirmOkBtn');
+    const cancelBtn = document.getElementById('hubConfirmCancelBtn');
+    if (!bg || !msgEl || !okBtn || !cancelBtn) {
+      return Promise.resolve(window.confirm(message));
+    }
+    if (confirmResolveFn) {
+      try { confirmResolveFn(false); } catch (ignore) {}
+      confirmResolveFn = null;
+    }
+    msgEl.textContent = message;
+    okBtn.textContent = okLabel;
+    bg.hidden = false;
+    return new Promise((resolve) => {
+      confirmResolveFn = resolve;
+      const cleanup = (result) => {
+        bg.hidden = true;
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+        bg.onclick = null;
+        const fn = confirmResolveFn;
+        confirmResolveFn = null;
+        if (fn) fn(result);
+      };
+      okBtn.onclick = () => cleanup(true);
+      cancelBtn.onclick = () => cleanup(false);
+      bg.onclick = (e) => { if (e.target === bg) cleanup(false); };
+    });
+  }
+
   let toastTimer = null;
   function showToast(msg) {
     const el = document.getElementById('hubToast');
@@ -658,7 +691,8 @@
           title: cleanTitle,
           completed: !!ev.isCompleted,
           createdBy: ev.createdBy === 'partnerB' ? nameB : nameA,
-          date: ev.shoppingHasDate && ev.date ? ev.date : ''
+          date: ev.shoppingHasDate && ev.date ? ev.date : '',
+          place: String(ev.shoppingPlace || '').trim()
         };
         if (entry.completed) {
           out.shoppingDone.push(entry);
@@ -937,6 +971,7 @@
       } else {
         activeList.innerHTML = active.map((it) => {
           const metaParts = [`${it.createdBy} が登録`];
+          if (it.place) metaParts.push(`📍 ${it.place}`);
           if (it.date) metaParts.push(`📅 ${it.date.slice(5).replace('-', '/')}`);
           return `
             <div class="hub-check-row" data-shop-id="${escapeHtml(it.id)}">
@@ -1064,14 +1099,15 @@
     if (!superCatsById.cat_super_halows) {
       superCatsById.cat_super_halows = { id: 'cat_super_halows', shortLabel: 'ハローズ', icon: '🛒' };
     }
-    const normalTodayEvs = td.events.filter((ev) => !superCatsById[ev.categoryId]);
-    const saleTodayEvs = td.events.filter((ev) => Boolean(superCatsById[ev.categoryId]));
+    const isSuperEv = (ev) => Boolean(superCatsById[ev.categoryId] || String(ev.categoryId || '').startsWith('cat_super_'));
+    const normalTodayEvs = td.events.filter((ev) => !isSuperEv(ev));
+    const saleTodayEvs = td.events.filter((ev) => isSuperEv(ev));
     normalTodayEvs.slice(0, 4).forEach((ev) => {
       const t = ev.startTime ? `${ev.startTime} ` : '';
       pills.push(`<span class="shift-pill shift-pill-shared">📌 ${escapeHtml(t + (ev.title || '予定'))}</span>`);
     });
     saleTodayEvs.slice(0, 2).forEach((ev) => {
-      const sc = superCatsById[ev.categoryId];
+      const sc = superCatsById[ev.categoryId] || { shortLabel: '特売', icon: '🛒' };
       pills.push(`<span class="shift-pill shift-pill-sale">${escapeHtml((sc.icon || '🛒') + ' ' + (sc.shortLabel || '特売'))}：${escapeHtml(ev.title || '特売')}</span>`);
     });
 
@@ -1556,6 +1592,8 @@
     const pStore = await loadPaircalStore();
     if (!pStore || !pStore.events || !pStore.events[taskId]) return;
     pStore.events[taskId].isCompleted = !!completed;
+    pStore.events[taskId].googleTaskSynced = false;
+    pStore.events[taskId].googleTaskSyncedBy = undefined;
     pStore.events[taskId].updatedAt = new Date().toISOString();
     await savePaircalStore(pStore);
     await refreshCalendarCard(false);
@@ -1565,7 +1603,14 @@
   async function handleHomeDeleteTask(taskId) {
     const pStore = await loadPaircalStore();
     if (!pStore || !pStore.events || !pStore.events[taskId]) return;
-    pStore.events[taskId].deletedAt = new Date().toISOString();
+    const title = String(pStore.events[taskId].title || 'このタスク').trim();
+    const ok = await showHubConfirm(`タスク「${title}」を消しますか？`, '消す');
+    if (!ok) return;
+    const nowIso = new Date().toISOString();
+    pStore.events[taskId].deletedAt = nowIso;
+    pStore.events[taskId].googleTaskSynced = false;
+    pStore.events[taskId].googleTaskSyncedBy = undefined;
+    pStore.events[taskId].updatedAt = nowIso;
     await savePaircalStore(pStore);
     await refreshCalendarCard(false);
     notifyPaircalStoreChanged(true);
@@ -1578,31 +1623,56 @@
     const cfg = loadHubConfig();
     const myPid = getActivePartnerId(cfg);
     const pStore = await ensurePaircalStore();
+    const buyDate = (opts.date && /^\d{4}-\d{2}-\d{2}$/.test(String(opts.date))) ? String(opts.date) : '';
+    const hasBuyDate = Boolean(opts.hasDate && buyDate);
+    const placeStr = String(opts.place || '').trim();
+    const nowIso = new Date().toISOString();
 
-    // 同名の未購入アイテムがすでにあれば重複登録しない
+    // 同名の未購入アイテムがすでにある場合：日付・場所指定があれば上書き更新して重複防止
     const targetKey = normalizeItemKey(clean);
-    const dup = Object.values(pStore.events).some((ev) => (
+    const dupEv = Object.values(pStore.events).find((ev) => (
       ev && !ev.deletedAt && !ev.isCompleted && isShoppingEvent(ev) && normalizeItemKey(ev.title) === targetKey
     ));
-    if (dup) {
+    if (dupEv) {
+      let updated = false;
+      if (hasBuyDate && (dupEv.date !== buyDate || !dupEv.shoppingHasDate)) {
+        dupEv.date = buyDate;
+        dupEv.shoppingHasDate = true;
+        updated = true;
+      }
+      if (placeStr && dupEv.shoppingPlace !== placeStr) {
+        dupEv.shoppingPlace = placeStr;
+        updated = true;
+      }
+      if (updated) {
+        dupEv.googleTaskSynced = false;
+        dupEv.googleTaskSyncedBy = undefined;
+        dupEv.updatedAt = nowIso;
+        await savePaircalStore(pStore);
+        await refreshCalendarCard(false);
+        notifyPaircalStoreChanged(true);
+      }
       if (!opts.silentDup) showToast(`🛒 「${clean}」はすでに買い物リストにあります`);
       return;
     }
 
     const id = 'hub_shop_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-    const nowIso = new Date().toISOString();
-    // ペアカレ準拠：買い物タスクはふたり共有（categoryId: 'shared', privateFor: undefined）
+    // ペアカレ準拠：買い物タスクはふたり共有（ゆうと・さや双方のGoogleタスク＆Gistへ自動相互同期）
     pStore.events[id] = {
       id,
       title: clean,
-      date: todayYmd(),
-      shoppingHasDate: false,
+      date: hasBuyDate ? buyDate : todayYmd(),
+      shoppingHasDate: hasBuyDate,
+      ...(placeStr ? { shoppingPlace: placeStr } : {}),
       isAllDay: true,
       isTask: true,
       isShoppingItem: true,
       taskCategory: 'shopping',
       categoryId: 'shared',
       isCompleted: false,
+      notifyTarget: 'both',
+      googleTaskSynced: false,
+      googleTaskSyncedBy: undefined,
       createdBy: myPid,
       createdAt: nowIso,
       updatedAt: nowIso
@@ -1610,7 +1680,6 @@
     await savePaircalStore(pStore);
     await refreshCalendarCard(false);
     notifyPaircalStoreChanged(true);
-    if (!opts.skipGas) void syncAddedShoppingItemToGas(clean);
     if (!opts.silent) showToast(`🛒 「${clean}」を共有買い物リストに追加しました`);
   }
 
@@ -1621,20 +1690,24 @@
     const title = String(pStore.events[id].title || '').replace(/^[🛒🛍️]\s*/, '').trim();
     const nowIso = new Date().toISOString();
     pStore.events[id].isCompleted = !!completed;
+    pStore.events[id].googleTaskSynced = false;
+    pStore.events[id].googleTaskSyncedBy = undefined;
     pStore.events[id].updatedAt = nowIso;
-    // 同名アイテムがあれば合わせて完了にする
-    if (completed) {
-      Object.values(pStore.events).forEach((ev) => {
-        if (ev && !ev.deletedAt && !ev.isCompleted && isShoppingEvent(ev) && normalizeItemKey(ev.title) === targetKey) {
+    // 同名アイテムがあれば合わせて完了／未完了にし、ゆうと・さや双方のGoogleタスクへ確実に反映
+    Object.values(pStore.events).forEach((ev) => {
+      if (ev && !ev.deletedAt && ev.id !== id && isShoppingEvent(ev) && normalizeItemKey(ev.title) === targetKey) {
+        if (completed && !ev.isCompleted) {
           ev.isCompleted = true;
+          ev.googleTaskSynced = false;
+          ev.googleTaskSyncedBy = undefined;
           ev.updatedAt = nowIso;
         }
-      });
-    }
+      }
+    });
     await savePaircalStore(pStore);
     await refreshCalendarCard(false);
     notifyPaircalStoreChanged(true);
-    showToast(completed ? `✓ 「${title}」を購入済みにしました` : `「${title}」を未購入に戻しました`);
+    showToast(completed ? `✓ 「${title}」を購入済みにしました（ふたりに同期）` : `「${title}」を未購入に戻しました`);
     if (completed && title) {
       void syncCompletedShoppingItemToFridge(title, pStore.events[id].googleTaskId || '', pStore.events[id].googleTaskListId || '');
     }
@@ -1650,6 +1723,8 @@
     Object.values(pStore.events).forEach((ev) => {
       if (ev && !ev.deletedAt && !ev.isCompleted && isShoppingEvent(ev) && normalizeItemKey(ev.title) === targetKey) {
         ev.deletedAt = nowIso;
+        ev.googleTaskSynced = false;
+        ev.googleTaskSyncedBy = undefined;
         ev.updatedAt = nowIso;
         changed = true;
       }
@@ -1664,7 +1739,14 @@
   async function handleHomeDeleteShopping(id) {
     const pStore = await loadPaircalStore();
     if (!pStore || !pStore.events || !pStore.events[id]) return;
-    pStore.events[id].deletedAt = new Date().toISOString();
+    const title = String(pStore.events[id].title || 'この項目').replace(/^[🛒🛍️]\s*/, '').trim();
+    const ok = await showHubConfirm(`買い物リストから「${title}」を消しますか？`, '消す');
+    if (!ok) return;
+    const nowIso = new Date().toISOString();
+    pStore.events[id].deletedAt = nowIso;
+    pStore.events[id].googleTaskSynced = false;
+    pStore.events[id].googleTaskSyncedBy = undefined;
+    pStore.events[id].updatedAt = nowIso;
     await savePaircalStore(pStore);
     await refreshCalendarCard(false);
     notifyPaircalStoreChanged(true);
@@ -1880,6 +1962,8 @@
       const evTitleKey = normalizeItemKey(ev.title || '');
       if ((evTaskId && idSet.has(evTaskId)) || (evTitleKey && titleKeys.has(evTitleKey))) {
         ev.isCompleted = true;
+        ev.googleTaskSynced = false;
+        ev.googleTaskSyncedBy = undefined;
         ev.updatedAt = nowIso;
         changed = true;
       }
@@ -2192,8 +2276,9 @@
         const startTok = rangeParts.length >= 2 ? parseSingleDateToken(rangeParts[0]) : '';
         const endTok = rangeParts.length >= 2 ? parseSingleDateToken(rangeParts[1]) : '';
         if (startTok && endTok && endTok > startTok) {
-          // 期間特売・月間セールは毎日帯登録せず、登録した日（今日）の1日のみに登録＋メモに期間を記録
-          currentDate = today;
+          // 未来の期間特売（例: 12/27〜12/28）は開始日（12/27）に1日だけ登録し、今日に誤表示させない。
+          // すでに開始日が過ぎている月間セール（例: 12/1〜12/31）のみ今日に登録＋メモに期間を記録。
+          currentDate = startTok >= today ? startTok : today;
           currentRangeNote = `期間: ${startTok.slice(5).replace('-', '/')}〜${endTok.slice(5).replace('-', '/')}`;
           continue;
         }
@@ -2375,24 +2460,46 @@
     const myPid = getActivePartnerId(cfg);
     let createdCount = 0;
     let targetCatLabel = 'ハローズ特売';
+    let storePlaceName = flyerState.storeName || 'ハローズ';
 
-    if (calPicked.length > 0) {
-      const pStore = await ensurePaircalStore();
-      if (!Array.isArray(pStore.categories) || pStore.categories.length === 0) {
-        pStore.categories = [
-          { id: 'shared', label: '二人予定', shortLabel: '二人予定', icon: '💕', accentColor: '#FF8FAB', bgColor: '#FFE5EC', textColor: '#9E2A47', borderColor: '#FFC2D1', order: 1 },
-          { id: 'partnerA', label: 'ゆうと予定', shortLabel: 'ゆうと予定', icon: '🐻', accentColor: '#56CFE1', bgColor: '#E2F9FC', textColor: '#136370', borderColor: '#A9E9F2', order: 2 },
-          { id: 'partnerB', label: 'さや予定', shortLabel: 'さや予定', icon: '🐰', accentColor: '#B388EB', bgColor: '#F3EAFF', textColor: '#59318F', borderColor: '#DEC9FC', order: 3 }
-        ];
+    const pStore = await ensurePaircalStore();
+    if (!Array.isArray(pStore.categories) || pStore.categories.length === 0) {
+      pStore.categories = [
+        { id: 'shared', label: '二人予定', shortLabel: '二人予定', icon: '💕', accentColor: '#FF8FAB', bgColor: '#FFE5EC', textColor: '#9E2A47', borderColor: '#FFC2D1', order: 1 },
+        { id: 'partnerA', label: 'ゆうと予定', shortLabel: 'ゆうと予定', icon: '🐻', accentColor: '#56CFE1', bgColor: '#E2F9FC', textColor: '#136370', borderColor: '#A9E9F2', order: 2 },
+        { id: 'partnerB', label: 'さや予定', shortLabel: 'さや予定', icon: '🐰', accentColor: '#B388EB', bgColor: '#F3EAFF', textColor: '#59318F', borderColor: '#DEC9FC', order: 3 }
+      ];
+    }
+
+    let targetCat = null;
+    if (selVal.startsWith('__new__:')) {
+      const newStoreName = selVal.slice('__new__:'.length).trim() || 'スーパー';
+      storePlaceName = newStoreName;
+      targetCat = {
+        id: 'cat_super_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+        label: newStoreName + '特売',
+        shortLabel: newStoreName.slice(0, 6),
+        icon: '🛒',
+        accentColor: '#F97316',
+        bgColor: '#FFF7ED',
+        textColor: '#9A3412',
+        borderColor: '#FDBA74',
+        order: pStore.categories.length + 1,
+        isSupermarket: true,
+        supermarketName: newStoreName,
+        supermarketAliases: []
+      };
+      if (calPicked.length > 0) {
+        pStore.categories.push(targetCat);
+        pStore.categoriesUpdatedAt = new Date().toISOString();
       }
-
-      let targetCat = null;
-      if (selVal.startsWith('__new__:')) {
-        const newStoreName = selVal.slice('__new__:'.length).trim() || 'スーパー';
+    } else {
+      targetCat = pStore.categories.find((c) => c && c.id === selVal);
+      if (!targetCat) {
         targetCat = {
-          id: 'cat_super_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
-          label: newStoreName + '特売',
-          shortLabel: newStoreName.slice(0, 6),
+          id: 'cat_super_halows',
+          label: 'ハローズ特売',
+          shortLabel: 'ハローズ',
           icon: '🛒',
           accentColor: '#F97316',
           bgColor: '#FFF7ED',
@@ -2400,34 +2507,25 @@
           borderColor: '#FDBA74',
           order: pStore.categories.length + 1,
           isSupermarket: true,
-          supermarketName: newStoreName,
-          supermarketAliases: []
+          supermarketName: 'ハローズ',
+          supermarketAliases: ['はろーず', 'HALOWS', 'ハローズ特売']
         };
-        pStore.categories.push(targetCat);
-        pStore.categoriesUpdatedAt = new Date().toISOString();
-      } else {
-        targetCat = pStore.categories.find((c) => c && c.id === selVal);
-        if (!targetCat) {
-          targetCat = {
-            id: 'cat_super_halows',
-            label: 'ハローズ特売',
-            shortLabel: 'ハローズ',
-            icon: '🛒',
-            accentColor: '#F97316',
-            bgColor: '#FFF7ED',
-            textColor: '#9A3412',
-            borderColor: '#FDBA74',
-            order: pStore.categories.length + 1,
-            isSupermarket: true,
-            supermarketName: 'ハローズ',
-            supermarketAliases: ['はろーず', 'HALOWS', 'ハローズ特売']
-          };
+        if (calPicked.length > 0) {
           pStore.categories.push(targetCat);
           pStore.categoriesUpdatedAt = new Date().toISOString();
         }
       }
-      targetCatLabel = targetCat.label || 'ハローズ特売';
+      storePlaceName = String(
+        targetCat.supermarketName ||
+        targetCat.shortLabel ||
+        String(targetCat.label || '').replace(/特売$/, '') ||
+        flyerState.storeName ||
+        'ハローズ'
+      ).trim();
+    }
+    targetCatLabel = (targetCat && targetCat.label) || (storePlaceName + '特売');
 
+    if (calPicked.length > 0) {
       const nowIso = new Date().toISOString();
       if (groupByDate) {
         const byDay = new Map();
@@ -2496,7 +2594,13 @@
 
     let addedShopCount = 0;
     for (const it of shopPicked) {
-      await handleHomeAddShopping(it.name, { silent: true, silentDup: true });
+      await handleHomeAddShopping(it.name, {
+        date: it.date,
+        hasDate: true,
+        place: storePlaceName,
+        silent: true,
+        silentDup: true
+      });
       addedShopCount++;
     }
 
@@ -2643,13 +2747,8 @@
         if (calBtn) {
           const target = flyerState.items.find((it) => it.id === calBtn.dataset.flyerCalId);
           if (target) {
+            // 特売予定を選んだだけでは買い物リストに自動追加しない（右の🛒ボタンで明示ONにした場合のみ追加）
             target.addCal = !target.addCal;
-            if (target.addCal) {
-              // イベント系（ポイント倍デー等）はカレンダーのみ、通常品は買い物も自動ON（右ボタンで個別変更OK）
-              target.addShop = !isFlyerPromoEvent(target.name);
-            } else {
-              target.addShop = false;
-            }
             renderFlyerSelectList();
           }
         }
@@ -2660,7 +2759,6 @@
       flyerSelectAllBtn.addEventListener('click', () => {
         flyerState.items.forEach((it) => {
           it.addCal = true;
-          it.addShop = !isFlyerPromoEvent(it.name);
         });
         renderFlyerSelectList();
       });
@@ -2856,18 +2954,23 @@
     }
     const photoGrid = document.getElementById('hubSplashPhotoGrid');
     if (photoGrid) {
-      photoGrid.addEventListener('click', (e) => {
+      photoGrid.addEventListener('click', async (e) => {
         const delBtn = e.target.closest('[data-photo-idx]');
         if (!delBtn) return;
         const idx = Number(delBtn.dataset.photoIdx);
         if (!Number.isNaN(idx)) {
+          const ok = await showHubConfirm('この起動時写真を削除しますか？', '削除する');
+          if (!ok) return;
           editingSplashPhotos.splice(idx, 1);
           splashPhotosTouched = true;
           renderSplashPhotoGrid();
         }
       });
     }
-    document.getElementById('hubClearSplashPhotosBtn').addEventListener('click', () => {
+    document.getElementById('hubClearSplashPhotosBtn').addEventListener('click', async () => {
+      if (editingSplashPhotos.length === 0) return;
+      const ok = await showHubConfirm('登録済みの起動時写真をすべて削除しますか？', '全削除する');
+      if (!ok) return;
       editingSplashPhotos = [];
       splashPhotosTouched = true;
       renderSplashPhotoGrid();

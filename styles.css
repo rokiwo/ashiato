@@ -2236,3 +2236,30 @@ html.is-android .hub-modal {
   padding: 9px 8px !important;
   font-size: 12.5px !important;
 }
+
+/* 誤削除防止：共通確認モーダル */
+.hub-confirm-modal {
+  max-width: 340px !important;
+  text-align: center;
+  padding: 20px 18px 16px !important;
+}
+
+.hub-confirm-icon {
+  font-size: 30px;
+  line-height: 1;
+  margin-bottom: 8px;
+}
+
+.hub-confirm-msg {
+  margin: 0 0 16px;
+  font-size: 14px;
+  font-weight: 800;
+  color: #0F172A;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.hub-confirm-actions {
+  display: flex;
+  gap: 10px;
+}
