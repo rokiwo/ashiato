@@ -7,12 +7,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="あしあと" />
-  <link rel="manifest" href="./manifest.json?v=8.0.1" />
-  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=8.0.1" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=8.0.1" />
-  <link rel="icon" type="image/png" sizes="64x64" href="./favicon-64.png?v=8.0.1" />
+  <link rel="manifest" href="./manifest.json?v=8.0.2" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=8.0.2" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=8.0.2" />
+  <link rel="icon" type="image/png" sizes="64x64" href="./favicon-64.png?v=8.0.2" />
   <title>あしあと</title>
-  <link rel="stylesheet" href="./styles.css?v=8.0.1" />
+  <link rel="stylesheet" href="./styles.css?v=8.0.2" />
 </head>
 <body>
   <!-- アプリ起動時スプラッシュ（写真＋コメント＋今日の予定・シフト表示） -->
@@ -49,7 +49,7 @@
               <div id="homeUserName" class="home-username">ゆうと 👋</div>
             </div>
             <div class="home-header-actions">
-              <span class="ver-pill" title="あしあと">v8.0.1</span>
+              <span class="ver-pill" title="あしあと">v8.0.2</span>
               <button id="hubManualBtn" class="icon-circle-btn" type="button" title="使い方・説明書" aria-label="使い方・説明書">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
               </button>
@@ -184,7 +184,7 @@
           </div>
 
           <div class="home-footer-note">
-            <span>🐾 あしあと v8.0.1（ふたりの軌跡）</span>
+            <span>🐾 あしあと v8.0.2（ふたりの軌跡）</span>
           </div>
         </div>
 
@@ -245,10 +245,10 @@
     </section>
 
     <!-- 4つの機能ビュー（iframe・二重バーなし・セーフエリア対応） -->
-    <iframe id="frame-paircal" class="app-frame" data-src="./apps/paircal/index.html?v=8.0.1" title="ペアカレ"></iframe>
-    <iframe id="frame-receipt" class="app-frame" data-src="./apps/receipt/index.html?v=8.0.1" title="レシート読取"></iframe>
-    <iframe id="frame-kakeibo" class="app-frame" data-src="./apps/kakeibo/index.html?v=8.0.1" title="家計簿"></iframe>
-    <iframe id="frame-recipe" class="app-frame" data-src="./apps/recipe/index.html?v=8.0.1" title="レシピ・冷蔵庫"></iframe>
+    <iframe id="frame-paircal" class="app-frame" data-src="./apps/paircal/index.html?v=8.0.2" title="ペアカレ"></iframe>
+    <iframe id="frame-receipt" class="app-frame" data-src="./apps/receipt/index.html?v=8.0.2" title="レシート読取"></iframe>
+    <iframe id="frame-kakeibo" class="app-frame" data-src="./apps/kakeibo/index.html?v=8.0.2" title="家計簿"></iframe>
+    <iframe id="frame-recipe" class="app-frame" data-src="./apps/recipe/index.html?v=8.0.2" title="レシピ・冷蔵庫"></iframe>
   </main>
 
   <!-- 統一1段ボトムナビ（線画SVG統一 ＋ 中央コンテキスト連動FAB・長押しクイックメニュー） -->
@@ -372,7 +372,7 @@
   <div id="hubSettingsModal" class="hub-modal-bg" hidden>
     <div class="hub-modal hub-modal-tall" role="dialog" aria-modal="true" aria-label="統合設定">
       <div class="hub-modal-head">
-        <h2>⚙️ あしあと 設定（v8.0.1）</h2>
+        <h2>⚙️ あしあと 設定（v8.0.2）</h2>
         <button id="hubCloseModalBtn" class="hub-close" type="button" aria-label="閉じる">✕</button>
       </div>
 
@@ -566,17 +566,64 @@
         </div>
       </details>
 
-      <!-- 5. アプリ更新・データ引継ぎ -->
+      <!-- 5. バックアップ・機種変更・既存データ引継ぎ -->
       <details class="hub-acc">
-        <summary>🔄 アプリ更新・既存データ引継ぎ</summary>
+        <summary>💾 バックアップ・データ引継ぎ（機種変更対応）</summary>
         <div class="hub-acc-body">
-          <details class="hub-mini-acc">
-            <summary>旧単独アプリからのデータ引継ぎについて</summary>
-            <p class="hub-acc-text">初回起動時に自動で引き継がれます。もし旧単独版KakeiFlowのデータを取り込み直したい場合は下のボタンから安全に読み込めます（現在の利用者専用領域へ保存されます）。</p>
+          <details class="hub-mini-acc" style="margin-bottom:10px;">
+            <summary>バックアップに含まれるデータと引継ぎ方法</summary>
+            <p class="hub-acc-text">
+              <strong>「一括バックアップ保存」</strong>すると、現在の利用者（ゆうと／さや）の<strong>家計簿・予算・ペアカレ予定/シフト・起動時写真/コメント・GAS接続設定</strong>を1つの <code>.json</code> ファイルへ書き出せます。<br />
+              機種変更時や復元時は <strong>「バックアップファイルから復元」</strong> でそのファイルを選ぶだけで元通りになります（旧単独KakeiFlowや旧ペアカレのバックアップJSONも自動判別して読込OK！）。<br />
+              ※レシピ帳・冷蔵庫在庫・レシート履歴はGoogleドライブ／スプレッドシート上に自動保存されているため、GAS設定が引き継がれればそのまま復元されます。
+            </p>
           </details>
+
+          <label class="flyer-opt-check" style="margin-bottom:10px;">
+            <input id="hubBackupIncludePhotosChk" type="checkbox" checked />
+            <span>起動時のお気に入り写真もバックアップに含める</span>
+          </label>
+
           <div class="hub-modal-actions">
+            <button id="hubExportFullBackupBtn" class="hub-save-btn" type="button">📤 全データを一括バックアップ保存（.json）</button>
+            <input id="hubImportBackupFileInput" type="file" accept=".json,application/json" hidden />
+            <button id="hubImportFullBackupBtn" class="hub-save-btn hub-copy-btn" type="button">📥 バックアップファイルから復元・引継ぎ</button>
+            <button id="hubImportLegacyKakeiboBtn" class="hub-soft-btn" type="button">🔄 この端末の旧単独アプリ（家計簿・設定）を引き継ぐ</button>
             <button id="hubReloadAllBtn" class="hub-soft-btn" type="button">🔄 読み込み済みタブをすべて再読込</button>
-            <button id="hubImportLegacyKakeiboBtn" class="hub-save-btn hub-copy-btn" type="button">📥 旧単独家計簿データをこの利用者へ取り込む</button>
+          </div>
+        </div>
+      </details>
+
+      <!-- 6. GASコードのコピー・ダウンロード -->
+      <details id="hubGasCodeAcc" class="hub-acc">
+        <summary>📜 GASコードのコピー・ダウンロード</summary>
+        <div class="hub-acc-body">
+          <p class="hub-acc-text" style="margin-bottom:10px;">
+            Google Apps Script を新規作成・再デプロイ・別アカウントへ移行したいときに、最新の完成版コードをそのままコピーまたは <code>.gs</code> 形式で保存できます。
+          </p>
+
+          <div class="hub-gas-card">
+            <div class="hub-gas-card-head">
+              <strong>① あしあと統合GAS（レシピ・冷蔵庫・レシート）</strong>
+              <span class="hub-gas-tag">v8.0.0</span>
+            </div>
+            <p class="hub-gas-desc">冷蔵庫9カテゴリ自動分類・レシート一括解析・買い物完了→在庫自動反映を含む全機能版（<code>ashiato_main_gas.gs</code>）</p>
+            <div class="hub-gas-btn-row">
+              <button type="button" class="hub-save-btn hub-gas-btn" data-gas-action="copy" data-gas-kind="main">📋 コピー</button>
+              <button type="button" class="hub-soft-btn hub-gas-btn" data-gas-action="download" data-gas-kind="main">⬇️ .gs保存</button>
+            </div>
+          </div>
+
+          <div class="hub-gas-card">
+            <div class="hub-gas-card-head">
+              <strong>② ペアカレ同期GAS（カレンダー・ToDo高速同期）</strong>
+              <span class="hub-gas-tag">高速版</span>
+            </div>
+            <p class="hub-gas-desc">ゆうと側・さや側それぞれにデプロイするGoogleカレンダー＆ToDo双方向同期コード（<code>paircal_sync_gas.gs</code>）</p>
+            <div class="hub-gas-btn-row">
+              <button type="button" class="hub-save-btn hub-gas-btn" data-gas-action="copy" data-gas-kind="paircal">📋 コピー</button>
+              <button type="button" class="hub-soft-btn hub-gas-btn" data-gas-action="download" data-gas-kind="paircal">⬇️ .gs保存</button>
+            </div>
           </div>
         </div>
       </details>
@@ -590,7 +637,7 @@
         <h2>📖 あしあと 使い方・説明書</h2>
         <button id="hubCloseManualBtn" class="hub-close" type="button" aria-label="閉じる">✕</button>
       </div>
-      <p class="hub-manual-lead">知りたい項目をタップして開けます（v8.0.1）</p>
+      <p class="hub-manual-lead">知りたい項目をタップして開けます（v8.0.2）</p>
 
       <details class="hub-acc" open>
         <summary>1. 基本操作と下部ナビ（1段統一）</summary>
@@ -704,6 +751,6 @@
   </div>
 
   <div id="hubToast" class="hub-toast" hidden></div>
-  <script src="./app.js?v=8.0.1"></script>
+  <script src="./app.js?v=8.0.2"></script>
 </body>
 </html>

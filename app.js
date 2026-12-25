@@ -2821,6 +2821,197 @@
       });
     }
 
+    // 📤 全データ一括バックアップ（JSON書き出し）
+    function downloadTextFile(filename, text, mimeType = 'text/plain;charset=utf-8') {
+      const blob = new Blob([text], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        try { document.body.removeChild(a); } catch (ignore) {}
+        try { URL.revokeObjectURL(url); } catch (ignore) {}
+      }, 1500);
+    }
+
+    async function copyTextWithFallback(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch (ignore) {}
+      }
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        ta.style.top = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return ok;
+      } catch (ignore) {
+        return false;
+      }
+    }
+
+    const exportFullBtn = document.getElementById('hubExportFullBackupBtn');
+    if (exportFullBtn) {
+      exportFullBtn.addEventListener('click', async () => {
+        exportFullBtn.disabled = true;
+        const origLabel = exportFullBtn.textContent;
+        exportFullBtn.textContent = '⏳ バックアップ作成中...';
+        try {
+          const cur = loadHubConfig();
+          const who = getActiveOwnerKey();
+          const includePhotos = Boolean(document.getElementById('hubBackupIncludePhotosChk')?.checked);
+
+          let kStore = await readIdbKey('KakeiFlowBackupDB', 'kv', kakeiboIdbKeyForOwner(who));
+          if (!kStore) {
+            try {
+              const raw = localStorage.getItem(kakeiboLsKeyForOwner(who));
+              if (raw) kStore = JSON.parse(raw);
+            } catch (ignore) {}
+          }
+          const kSettings = loadKakeiSettingsObj(who);
+          const pStore = await loadPaircalStore(true);
+          const paircalMetaLs = {};
+          [
+            'futarical_active_partner_v1',
+            'futarical_shared_keyword_v1',
+            'futarical_custom_keyword_def_v1'
+          ].forEach((k) => {
+            const v = localStorage.getItem(k);
+            if (v !== null) paircalMetaLs[k] = v;
+          });
+          const splashMedia = includePhotos ? await loadEffectiveSplashMedia(who) : null;
+
+          const payload = {
+            format: 'ashiato_full_backup_v1',
+            appName: 'あしあと',
+            version: 'v8.0.2',
+            exportedAt: new Date().toISOString(),
+            owner: who,
+            hubConfig: cur,
+            kakeiboStore: kStore || null,
+            kakeiboSettings: kSettings || {},
+            paircalStore: pStore || null,
+            paircalMetaLs,
+            splashMedia
+          };
+
+          const jsonText = JSON.stringify(payload, null, 2);
+          const filename = `ashiato_backup_${who}_${todayYmd()}.json`;
+          downloadTextFile(filename, jsonText, 'application/json;charset=utf-8');
+          showToast(`📤 バックアップ保存完了（${filename}）`);
+        } catch (err) {
+          showToast('バックアップ作成エラー: ' + err.message);
+        } finally {
+          exportFullBtn.disabled = false;
+          exportFullBtn.textContent = origLabel;
+        }
+      });
+    }
+
+    // 📥 バックアップファイルから復元・機種変更引継ぎ（あしあと／旧KakeiFlow／旧ペアカレ自動判別）
+    const importFullBtn = document.getElementById('hubImportFullBackupBtn');
+    const importFileInput = document.getElementById('hubImportBackupFileInput');
+    if (importFullBtn && importFileInput) {
+      importFullBtn.addEventListener('click', () => {
+        importFileInput.value = '';
+        importFileInput.click();
+      });
+
+      importFileInput.addEventListener('change', async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        try {
+          const text = await file.text();
+          const parsed = JSON.parse(text);
+          if (!parsed || typeof parsed !== 'object') {
+            showToast('⚠️ 有効なJSONバックアップファイルではありません');
+            return;
+          }
+
+          const restoredParts = [];
+
+          // パターン1：あしあと統合バックアップ（全データ一括復元）
+          if (parsed.format === 'ashiato_full_backup_v1') {
+            const targetOwner = (parsed.owner === 'saya' || parsed.owner === 'yuto')
+              ? parsed.owner
+              : getActiveOwnerKey();
+
+            if (parsed.hubConfig && typeof parsed.hubConfig === 'object') {
+              const mergedCfg = Object.assign({}, loadHubConfig(), parsed.hubConfig, { owner: targetOwner });
+              syncConfigToAllProdApps(mergedCfg);
+              restoredParts.push('共通＆GAS設定');
+            }
+            if (parsed.kakeiboStore && Array.isArray(parsed.kakeiboStore.accounts)) {
+              await writeIdbKey('KakeiFlowBackupDB', 'kv', kakeiboIdbKeyForOwner(targetOwner), parsed.kakeiboStore);
+              restoredParts.push(`家計簿(${targetOwner === 'saya' ? 'さや' : 'ゆうと'})`);
+            }
+            if (parsed.kakeiboSettings && typeof parsed.kakeiboSettings === 'object') {
+              saveKakeiSettingsObj(parsed.kakeiboSettings, targetOwner);
+              restoredParts.push('予算設定');
+            }
+            if (parsed.paircalStore && typeof parsed.paircalStore === 'object') {
+              await savePaircalStore(parsed.paircalStore);
+              restoredParts.push('ペアカレ');
+            }
+            if (parsed.paircalMetaLs && typeof parsed.paircalMetaLs === 'object') {
+              Object.entries(parsed.paircalMetaLs).forEach(([k, v]) => {
+                if (typeof v === 'string') safeSetLs(k, v);
+              });
+            }
+            if (parsed.splashMedia && typeof parsed.splashMedia === 'object') {
+              await saveSplashMedia(targetOwner, parsed.splashMedia.photos || [], parsed.splashMedia.message || DEFAULT_SPLASH_MSG);
+              restoredParts.push('起動時写真');
+            }
+          }
+          // パターン2：旧単独 KakeiFlow バックアップJSON
+          else if (
+            Array.isArray(parsed.accounts) ||
+            (parsed.store && Array.isArray(parsed.store.accounts))
+          ) {
+            const targetOwner = getActiveOwnerKey();
+            const kStoreObj = Array.isArray(parsed.accounts) ? parsed : parsed.store;
+            await writeIdbKey('KakeiFlowBackupDB', 'kv', kakeiboIdbKeyForOwner(targetOwner), kStoreObj);
+            restoredParts.push(`家計簿(${targetOwner === 'saya' ? 'さや' : 'ゆうと'})`);
+            if (parsed.settings && typeof parsed.settings === 'object') {
+              saveKakeiSettingsObj(parsed.settings, targetOwner);
+              restoredParts.push('予算設定');
+            }
+          }
+          // パターン3：旧単独 ペアカレ（FutariCal）バックアップJSON
+          else if (parsed.events && (parsed.shifts || parsed.stamps || parsed.version)) {
+            await savePaircalStore(parsed);
+            restoredParts.push('ペアカレ');
+          } else {
+            showToast('⚠️ 対応していないバックアップ形式です');
+            return;
+          }
+
+          if (restoredParts.length > 0) {
+            modal.hidden = true;
+            paircalStoreCacheAt = 0;
+            reloadLoadedFrames();
+            await refreshHomeDashboard(true, true);
+            showToast(`✅ 復元完了：${restoredParts.join('・')}`);
+          } else {
+            showToast('⚠️ 復元できるデータが含まれていませんでした');
+          }
+        } catch (err) {
+          showToast('復元エラー: ' + err.message);
+        }
+      });
+    }
+
     const importLegacyBtn = document.getElementById('hubImportLegacyKakeiboBtn');
     if (importLegacyBtn) {
       importLegacyBtn.addEventListener('click', async () => {
@@ -2828,13 +3019,28 @@
         importLegacyBtn.disabled = true;
         try {
           const res = await migrateLegacyProdKakeiboForOwner(who, true);
+          const legacyCreds = readLegacyRecipeCredentials();
+          let migratedGas = false;
+          if (legacyCreds.gasUrl || legacyCreds.passcode) {
+            const cur = loadHubConfig();
+            const next = Object.assign({}, cur, {
+              gasUrl: legacyCreds.gasUrl || cur.gasUrl,
+              passcode: legacyCreds.passcode || cur.passcode
+            });
+            syncConfigToAllProdApps(next);
+            migratedGas = true;
+          }
           modal.hidden = true;
-          reloadFrame('kakeibo');
-          await refreshHomeDashboard(true, false);
+          reloadLoadedFrames();
+          await refreshHomeDashboard(true, true);
+          const items = [];
+          if (res.migratedStore) items.push('家計簿');
+          if (res.migratedSettings) items.push('予算設定');
+          if (migratedGas) items.push('GAS設定');
           showToast(
-            res.migratedStore || res.migratedSettings
-              ? `✅ 旧単独家計簿データを「${who === 'saya' ? 'さや' : 'ゆうと'}」専用領域へ取り込みました`
-              : '⚠️ この端末に旧単独家計簿データが見つかりませんでした'
+            items.length > 0
+              ? `✅ 旧単独アプリから「${who === 'saya' ? 'さや' : 'ゆうと'}」へ引継ぎ完了：${items.join('・')}`
+              : '⚠️ この端末に旧単独アプリのデータが見つかりませんでした'
           );
         } catch (err) {
           showToast('取込エラー: ' + err.message);
@@ -2843,6 +3049,70 @@
         }
       });
     }
+
+    // 📜 GASコードのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
+    const GAS_SOURCES = {
+      main: {
+        url: './gas/ashiato_main_gas.gs?v=8.0.2',
+        filename: 'ashiato_main_gas.gs',
+        label: 'あしあと統合GAS'
+      },
+      paircal: {
+        url: './gas/paircal_sync_gas.gs?v=8.0.2',
+        filename: 'paircal_sync_gas.gs',
+        label: 'ペアカレ同期GAS'
+      }
+    };
+    const gasCodeCache = { main: '', paircal: '' };
+
+    async function fetchGasCode(kind) {
+      const info = GAS_SOURCES[kind];
+      if (!info) return '';
+      if (gasCodeCache[kind]) return gasCodeCache[kind];
+      const res = await fetch(info.url, { method: 'GET' });
+      if (!res.ok) throw new Error('GASコードの取得に失敗しました');
+      const txt = await res.text();
+      gasCodeCache[kind] = txt;
+      return txt;
+    }
+
+    const gasCodeAcc = document.getElementById('hubGasCodeAcc');
+    if (gasCodeAcc) {
+      gasCodeAcc.addEventListener('toggle', () => {
+        if (gasCodeAcc.open) {
+          fetchGasCode('main').catch(() => {});
+          fetchGasCode('paircal').catch(() => {});
+        }
+      });
+    }
+
+    document.querySelectorAll('[data-gas-action]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const action = btn.dataset.gasAction;
+        const kind = btn.dataset.gasKind;
+        const info = GAS_SOURCES[kind];
+        if (!info) return;
+        const origLabel = btn.textContent;
+        btn.disabled = true;
+        try {
+          const code = gasCodeCache[kind] || await fetchGasCode(kind);
+          if (action === 'copy') {
+            const ok = await copyTextWithFallback(code);
+            showToast(ok
+              ? `📋 ${info.label}（${code.length.toLocaleString()}文字）をコピーしました！`
+              : '⚠️ コピーできませんでした。「⬇️ .gs保存」をお試しください');
+          } else if (action === 'download') {
+            downloadTextFile(info.filename, code, 'text/plain;charset=utf-8');
+            showToast(`⬇️ ${info.filename} をダウンロードしました！`);
+          }
+        } catch (err) {
+          showToast('GAS取得エラー: ' + err.message);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = origLabel;
+        }
+      });
+    });
   }
 
   if (document.readyState === 'loading') {
