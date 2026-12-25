@@ -969,10 +969,14 @@
       if (active.length === 0) {
         activeList.innerHTML = '<div class="dash-muted" style="padding:8px 2px;">未購入のアイテムはありません ✨</div>';
       } else {
-        activeList.innerHTML = active.map((it) => {
-          const metaParts = [`${it.createdBy} が登録`];
+        activeList.innerHTML = active
+          .slice()
+          .sort((a, b) => String(a.date || '9999-99-99').localeCompare(String(b.date || '9999-99-99')))
+          .map((it) => {
+          const metaParts = [];
+          if (it.date) metaParts.push(`📅 ${Number(it.date.slice(5, 7))}/${Number(it.date.slice(8, 10))}買う`);
           if (it.place) metaParts.push(`📍 ${it.place}`);
-          if (it.date) metaParts.push(`📅 ${it.date.slice(5).replace('-', '/')}`);
+          metaParts.push(`${it.createdBy}`);
           return `
             <div class="hub-check-row" data-shop-id="${escapeHtml(it.id)}">
               <button type="button" class="hub-check-box" data-shop-toggle="1" aria-label="購入済みにする"></button>
@@ -1736,6 +1740,108 @@
     }
   }
 
+  async function handleHomeClearAllUnboughtShopping() {
+    const pStore = await loadPaircalStore(true);
+    if (!pStore || !pStore.events) return;
+    const targets = Object.values(pStore.events).filter((ev) => ev && !ev.deletedAt && !ev.isCompleted && isShoppingEvent(ev));
+    if (targets.length === 0) {
+      showToast('未購入の買い物アイテムはありません');
+      return;
+    }
+    const ok = await showHubConfirm(`未購入の買い物アイテム ${targets.length} 件をすべて消しますか？\n（ゆうと・さや両方から消えます）`, 'すべて消す');
+    if (!ok) return;
+    const nowIso = new Date().toISOString();
+    targets.forEach((ev) => {
+      ev.deletedAt = nowIso;
+      ev.googleTaskSynced = false;
+      ev.googleTaskSyncedBy = undefined;
+      ev.updatedAt = nowIso;
+    });
+    await savePaircalStore(pStore);
+    await refreshCalendarCard(false);
+    notifyPaircalStoreChanged(true);
+    showToast(`🗑️ 未購入の買い物 ${targets.length} 件を消去しました（ふたりに同期）`);
+  }
+
+  /**
+   * v8.0.14 一回限り自動修復：
+   * 1) 過去のチラシ取込で今日に誤登録・帯登録された特売予定を正しい開始日＆ハローズ特売カテゴリへ修復
+   * 2) 既存の未購入買い物タスクをすべてゆうと⇔さや双方向同期へ再紐付け
+   */
+  async function repairExistingFlyerAndShoppingDataOnce() {
+    const REPAIR_FLAG = 'ashiato_repair_flyer_shop_v8014';
+    if (localStorage.getItem(REPAIR_FLAG)) return;
+    const pStore = await loadPaircalStore(true);
+    if (!pStore || !pStore.events || Object.keys(pStore.events).length === 0) return;
+
+    const nowIso = new Date().toISOString();
+    let fixedSales = 0;
+    let fixedShop = 0;
+
+    // 1. 既存のチラシ・スーパー特売予定の修復（未来期間の日付補正・帯endDate除去・カテゴリ復旧）
+    const flyerHintRe = /ハロカ|ポイント\d*倍|10[%％]OFF|冷凍食品売場|野菜売場|精肉売場|加工食品売場|徳用袋|徳用\s*1ネット|mizkan/i;
+    const evList = Object.values(pStore.events);
+    evList.forEach((ev) => {
+      if (!ev || ev.deletedAt || ev.isTask || isShoppingEvent(ev)) return;
+      const isFlyerOrSuper =
+        String(ev.id || '').startsWith('flyer_') ||
+        String(ev.categoryId || '').startsWith('cat_super_') ||
+        flyerHintRe.test(String(ev.title || '')) ||
+        /期間:\s*\d{1,2}\/\d{1,2}[〜~～]\d{1,2}\/\d{1,2}/.test(String(ev.memo || ''));
+      if (!isFlyerOrSuper) return;
+
+      let touched = false;
+      // カテゴリが shared 等に崩れていた場合、ハローズ特売カテゴリへ復旧
+      if (!String(ev.categoryId || '').startsWith('cat_super_')) {
+        ev.categoryId = 'cat_super_halows';
+        ev.color = '#F97316';
+        touched = true;
+      }
+      // 複数日帯表示（endDate）が残っていたら1日だけへ修正
+      if (ev.endDate && ev.endDate > ev.date) {
+        delete ev.endDate;
+        touched = true;
+      }
+      // メモに「期間: M/D〜M/D」があり開始日が登録日より未来なら正しい開始日へ移動
+      const mRange = String(ev.memo || '').match(/期間:\s*(\d{1,2})\/(\d{1,2})[〜~～](\d{1,2})\/(\d{1,2})/);
+      if (mRange) {
+        const startM = Number(mRange[1]);
+        const startD = Number(mRange[2]);
+        const startYmd = `${inferFlyerYear(startM)}-${pad2(startM)}-${pad2(startD)}`;
+        if (startYmd > String(ev.date || '')) {
+          ev.date = startYmd;
+          touched = true;
+        }
+      }
+      if (touched) {
+        ev.googleCalSynced = false;
+        ev.updatedAt = nowIso;
+        fixedSales++;
+      }
+    });
+
+    // 2. 既存の共有買い物タスクすべてを「ゆうと⇔さや双方向同期」へ再マーク（既に入っているタスクも両方連動させる）
+    evList.forEach((ev) => {
+      if (!ev || ev.deletedAt || !isShoppingEvent(ev)) return;
+      ev.isTask = true;
+      ev.isShoppingItem = true;
+      ev.categoryId = 'shared';
+      ev.privateFor = undefined;
+      ev.notifyTarget = 'both';
+      ev.googleTaskSynced = false;
+      ev.googleTaskSyncedBy = undefined;
+      ev.updatedAt = nowIso;
+      fixedShop++;
+    });
+
+    safeSetLs(REPAIR_FLAG, nowIso);
+    if (fixedSales > 0 || fixedShop > 0) {
+      await savePaircalStore(pStore);
+      await refreshCalendarCard(false);
+      notifyPaircalStoreChanged(false);
+    }
+  }
+
   async function handleHomeDeleteShopping(id) {
     const pStore = await loadPaircalStore();
     if (!pStore || !pStore.events || !pStore.events[id]) return;
@@ -2249,14 +2355,56 @@
       const line = lines[i].trim();
       if (!line) continue;
 
-      // 1. スーパー名ヘッダー: # [特売チラシ] ハローズ / 🛒 ハローズ チラシ...
+      // 1. 日付・期間・月間セールヘッダーを最優先で判定（[2026-12-26] / ### 12/27(日) / **12月27日〜28日** / 📅 12月29日 / [月間セール] 等すべて対応）
+      const isBulletItem = /^(?:[-・*•]|\d+[.)．、])\s+/.test(line);
+      const strippedHdr = line
+        .replace(/^#+\s*/, '')
+        .replace(/^\*+|\*+$/g, '')
+        .replace(/^(?:[\[\【\s]|📅|📆|🗓️)+|[\]\】\s]+$/g, '')
+        .trim();
+      const looksLikeDateHeader = !isBulletItem && !line.includes('|') && !line.includes('｜') && (
+        (/^[\[\【]/.test(line) && /[\]\】]$/.test(line)) ||
+        /^(?:\d{4}[\/\-\.年])?\d{1,2}[\/月]\d{1,2}/.test(strippedHdr) ||
+        /^(?:月間セール|期間特売|通年|指定なし|日付指定なし|今月の特売|お買い得期間)/.test(strippedHdr)
+      );
+      if (looksLikeDateHeader) {
+        const rangeParts = strippedHdr.split(/[〜~～]|\s+[-ー－]\s+/);
+        const startTok = rangeParts.length >= 2 ? parseSingleDateToken(rangeParts[0]) : '';
+        let endTok = rangeParts.length >= 2 ? parseSingleDateToken(rangeParts[1]) : '';
+        if (startTok && !endTok && rangeParts.length >= 2) {
+          // 「12月27日〜28日」のように終了側が日のみの場合にも対応
+          const mDayOnly = String(rangeParts[1] || '').match(/(\d{1,2})\s*日?/);
+          if (mDayOnly) {
+            const endD = Number(mDayOnly[1]);
+            if (endD >= 1 && endD <= 31) endTok = `${startTok.slice(0, 8)}${pad2(endD)}`;
+          }
+        }
+        if (startTok && endTok && endTok > startTok) {
+          currentDate = startTok >= today ? startTok : today;
+          currentRangeNote = `期間: ${startTok.slice(5).replace('-', '/')}〜${endTok.slice(5).replace('-', '/')}`;
+          continue;
+        }
+        const single = parseSingleDateToken(strippedHdr);
+        if (single) {
+          currentDate = single;
+          currentRangeNote = '';
+          continue;
+        }
+        if (/月間|期間|通年|いつでも|随時|指定なし|お買い得|特売|セール|今月/.test(strippedHdr)) {
+          currentDate = today;
+          currentRangeNote = strippedHdr;
+          continue;
+        }
+      }
+
+      // 2. スーパー名ヘッダー: # [特売チラシ] ハローズ / 🛒 ハローズ チラシ...
       const mHeader = line.match(/^#+\s*(?:\[[^\]]*\]|【[^】]*】)?\s*(.+)$/);
       if (mHeader) {
         const cand = mHeader[1]
           .replace(/^(?:🛒|🏷️|🏪)\s*/, '')
           .replace(/(?:特売)?(?:チラシ|セール|候補|読み取り結果).*$/i, '')
           .trim();
-        if (cand && cand.length <= 20) storeName = cand;
+        if (cand && cand.length <= 20 && !parseSingleDateToken(cand)) storeName = cand;
         continue;
       }
       if (/^(?:🛒|🏷️)\s*\S+/.test(line) && !/^[-・*•\d]/.test(line) && !parseSingleDateToken(line)) {
@@ -2266,33 +2414,6 @@
           .trim();
         if (cand && cand.length <= 20) storeName = cand;
         continue;
-      }
-
-      // 2. 日付・期間・月間セールヘッダー: [2026-12-26] / [2026-12-01〜2026-12-31] / [月間セール] / 【日付指定なし】
-      const isDateBracket = /^[\[\【]/.test(line) && /[\]\】]$/.test(line);
-      if (isDateBracket || (/^\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}/.test(line) && !line.includes('|'))) {
-        const inner = line.replace(/^[\[\【\s]+|[\]\】\s]+$/g, '');
-        const rangeParts = inner.split(/[〜~～]|\s+[-ー－]\s+/);
-        const startTok = rangeParts.length >= 2 ? parseSingleDateToken(rangeParts[0]) : '';
-        const endTok = rangeParts.length >= 2 ? parseSingleDateToken(rangeParts[1]) : '';
-        if (startTok && endTok && endTok > startTok) {
-          // 未来の期間特売（例: 12/27〜12/28）は開始日（12/27）に1日だけ登録し、今日に誤表示させない。
-          // すでに開始日が過ぎている月間セール（例: 12/1〜12/31）のみ今日に登録＋メモに期間を記録。
-          currentDate = startTok >= today ? startTok : today;
-          currentRangeNote = `期間: ${startTok.slice(5).replace('-', '/')}〜${endTok.slice(5).replace('-', '/')}`;
-          continue;
-        }
-        const single = parseSingleDateToken(inner);
-        if (single) {
-          currentDate = single;
-          currentRangeNote = '';
-          continue;
-        }
-        if (/月間|期間|通年|いつでも|随時|指定なし|お買い得|特売|セール|今月/.test(inner)) {
-          currentDate = today;
-          currentRangeNote = inner;
-          continue;
-        }
       }
 
       // 3. 品目行: - 卵 1パック | 100円 / 1. 卵 100円 / ・卵 100円
@@ -2416,7 +2537,7 @@
               </div>
             </button>
             <button type="button" class="flyer-shop-pill ${it.addShop ? 'on' : ''}" data-flyer-shop-id="${escapeHtml(it.id)}" title="買い物リストに追加するか切替">
-              <span>🛒</span><span>${it.addShop ? '買う' : '買物OFF'}</span>
+              <span>🛒</span><span>${it.addShop ? (it.date ? Number(it.date.slice(5, 7)) + '/' + Number(it.date.slice(8, 10)) + '買う' : '買う') : '買い物'}</span>
             </button>
           </div>
         `).join('')}
@@ -2672,7 +2793,10 @@
       updateCenterFab('home');
       maybeShowWelcomeSplash(false);
       refreshHomeDashboard(true, true);
-      setTimeout(warmStartPaircalInBackground, 400);
+      setTimeout(() => {
+        warmStartPaircalInBackground();
+        void repairExistingFlyerAndShoppingDataOnce();
+      }, 450);
     }
 
     // ボトムナビ（中央ボタン以外）
@@ -2868,6 +2992,13 @@
         sendToFrame('paircal', { type: 'hub:paircal-action', action: 'sync-now' }, false);
         await refreshHomeDashboard(true, true);
         showToast('🛒 買い物リスト＆Google同期を開始しました');
+      });
+    }
+
+    const homeShopClearAllBtn = document.getElementById('homeShopClearAllBtn');
+    if (homeShopClearAllBtn) {
+      homeShopClearAllBtn.addEventListener('click', () => {
+        void handleHomeClearAllUnboughtShopping();
       });
     }
 
