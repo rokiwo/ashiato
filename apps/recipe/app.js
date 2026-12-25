@@ -180,6 +180,7 @@
       tasks,
       taskListTitle: '【デモ】買い物リスト',
       recipes,
+      mealLogs: [],
       lastSyncedAt: now
     };
   }
@@ -217,6 +218,8 @@
   let catalogCategory = 'すべて';
   let readyCategory = 'すべて';
   let recipeMoodFilter = 'all'; // 'all' | 'quick' | 'normal' | 'slow'
+  let mealFilter = 'all'; // 'all' | 'planned' | 'cooked'
+  if (!Array.isArray(state.mealLogs)) state.mealLogs = [];
 
   const RECIPE_MOODS = [
     { id: 'all', label: '🌈 すべて', aiLabel: '🎲 おまかせ', hint: '' },
@@ -960,6 +963,9 @@
         state.recipeExtensions = boot.recipeExtensions;
         state.recipes = applyRecipeExtensions(state.recipes);
       }
+      if (Array.isArray(boot.mealLogs)) {
+        state.mealLogs = boot.mealLogs;
+      }
       state.lastSyncedAt = new Date().toISOString();
       saveCache();
       renderAll();
@@ -994,8 +1000,14 @@
           });
       }
     } catch (err) {
-      setSyncState('error', '同期エラー: ' + err.message);
-      if (!silent) showToast('同期に失敗しました: ' + err.message);
+      const emsg = String((err && err.message) || err || '');
+      if (emsg.includes('パスコード')) {
+        setSyncState('error', '🔑 パスワード不一致：ホーム右上の⚙️設定から正しい共通パスワードを保存してください');
+        if (!silent) showToast('🔑 パスワードがGAS側と不一致です。ホーム⚙️設定を確認してください');
+      } else {
+        setSyncState('error', '同期エラー: ' + emsg);
+        if (!silent) showToast('同期に失敗しました: ' + emsg);
+      }
     }
   }
 
@@ -1789,12 +1801,105 @@
     }
   }
 
+  function localTodayYmdStr() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  async function recordMealLogEntry(entry, opts = {}) {
+    if (!Array.isArray(state.mealLogs)) state.mealLogs = [];
+    const cleanTitle = String((entry && entry.title) || '').trim();
+    if (!cleanTitle) return null;
+    const nowIso = new Date().toISOString();
+    const isEdit = Boolean(entry.id && state.mealLogs.some(m => m.id === entry.id));
+    const localItem = {
+      id: entry.id || ('meal_' + Date.now() + '_' + Math.floor(Math.random() * 10000)),
+      date: entry.date || localTodayYmdStr(),
+      mealSlot: String(entry.mealSlot || '').trim(),
+      title: cleanTitle,
+      recipeId: String(entry.recipeId || '').trim(),
+      status: entry.status === 'planned' ? 'planned' : 'cooked',
+      memo: String(entry.memo || '').trim(),
+      updatedAt: nowIso
+    };
+    if (isEdit) {
+      state.mealLogs = state.mealLogs.map(m => (m.id === localItem.id ? localItem : m));
+    } else {
+      state.mealLogs.unshift(localItem);
+    }
+    saveCache();
+    renderNavCounts();
+    renderMealsTab();
+
+    if (isLiveMode()) {
+      try {
+        const resp = await apiPost('upsertMealLog', { entry: localItem });
+        if (resp && resp.item && resp.item.id) {
+          state.mealLogs = state.mealLogs.map(m => (m.id === localItem.id ? resp.item : m));
+          saveCache();
+          renderMealsTab();
+        }
+      } catch (err) {
+        if (!opts.silent) showToast('クラウド保存エラー（GAS更新確認）: ' + err.message);
+      }
+    }
+    return localItem;
+  }
+
+  async function toggleMealLogStatusAction(mealId, nextStatus) {
+    if (!Array.isArray(state.mealLogs)) return;
+    const target = state.mealLogs.find(m => m.id === mealId);
+    if (!target) return;
+    target.status = nextStatus === 'planned' ? 'planned' : 'cooked';
+    target.updatedAt = new Date().toISOString();
+    saveCache();
+    renderNavCounts();
+    renderMealsTab();
+    showToast(target.status === 'cooked' ? `🍳 「${target.title}」を作った履歴へ記録しました！` : `📅 「${target.title}」を作る予定へ戻しました`);
+    if (isLiveMode()) {
+      try {
+        await apiPost('toggleMealLogStatus', { id: mealId, status: target.status });
+      } catch (err) {
+        showToast('更新同期エラー: ' + err.message);
+      }
+    }
+  }
+
+  async function deleteMealLogAction(mealId) {
+    if (!Array.isArray(state.mealLogs)) return;
+    const target = state.mealLogs.find(m => m.id === mealId);
+    if (!target) return;
+    if (!window.confirm(`「${target.title}」の記録を消しますか？`)) return;
+    state.mealLogs = state.mealLogs.filter(m => m.id !== mealId);
+    saveCache();
+    renderNavCounts();
+    renderMealsTab();
+    showToast(`「${target.title}」の記録を削除しました`);
+    if (isLiveMode()) {
+      try {
+        await apiPost('deleteMealLog', { id: mealId });
+      } catch (err) {
+        showToast('削除同期エラー: ' + err.message);
+      }
+    }
+  }
+
   async function submitRecipeCooked(recipe, usedIds, addToTask = true, extraTaskNames = []) {
+    // 作った料理を自動で「過去に作った料理一覧」へ記録（ふたり共有）
+    void recordMealLogEntry({
+      date: localTodayYmdStr(),
+      mealSlot: '夜',
+      title: recipe.title,
+      recipeId: recipe.id || '',
+      status: 'cooked',
+      memo: ''
+    }, { silent: true });
+
     const cleanExtras = Array.isArray(extraTaskNames) ? extraTaskNames.filter(Boolean) : [];
     const totalCount = usedIds.length + cleanExtras.length;
     if (totalCount === 0) {
       closeRecipeSheet();
-      showToast(`「${recipe.title}」お疲れさま！在庫変更なし`);
+      showToast(`🍳 「${recipe.title}」を作った履歴に記録しました！`);
       return;
     }
 
@@ -1924,6 +2029,7 @@
     renderNavCounts();
     renderRecipesTab();
     renderCatalogTab();
+    renderMealsTab();
     renderFridgeTab();
     renderShoppingTab();
   }
@@ -1978,8 +2084,10 @@
       el.textContent = String(count);
       el.hidden = count === 0;
     };
+    const plannedMealsCount = (Array.isArray(state.mealLogs) ? state.mealLogs : []).filter(m => m && m.status === 'planned').length;
     syncTopBadge('topCatalogCount', catalogCount);
     syncTopBadge('topReadyCount', readyCount);
+    syncTopBadge('topMealsCount', plannedMealsCount);
     syncTopBadge('topFridgeCount', inStockCount);
     syncTopBadge('topShoppingCount', activeTaskCount);
 
@@ -2828,18 +2936,33 @@
       card.addEventListener('click', () => card.classList.toggle('done'));
     });
 
-    // 下部固定フッターに「作った」ボタンを配置
+    // 下部固定フッターに「作る予定に入れる」「作った」ボタンを配置
     footer.innerHTML = `
-      <button type="button" class="btn-primary full" id="showCookedCheckBtn">🍳 作った（使い切った食材を更新）</button>
+      <div class="recipe-detail-footer-row">
+        <button type="button" class="btn-secondary full" id="planThisRecipeBtn">📅 作る予定に入れる</button>
+        <button type="button" class="btn-primary full" id="showCookedCheckBtn">🍳 作った（記録＆在庫）</button>
+      </div>
       <div id="cookedCheckContainer" hidden></div>
     `;
+
+    document.getElementById('planThisRecipeBtn').addEventListener('click', () => {
+      closeRecipeSheet();
+      openMealLogModal({
+        status: 'planned',
+        date: localTodayYmdStr(),
+        mealSlot: '夜',
+        recipeId: currentRecipe.id || '',
+        title: currentRecipe.title || '',
+        memo: ''
+      });
+    });
 
     document.getElementById('showCookedCheckBtn').addEventListener('click', () => {
       const wrap = document.getElementById('cookedCheckContainer');
       const btn = document.getElementById('showCookedCheckBtn');
       if (!wrap.hidden) {
         wrap.hidden = true;
-        btn.textContent = '🍳 作った（使い切った食材を更新）';
+        btn.textContent = '🍳 作った（記録＆在庫）';
         return;
       }
       wrap.hidden = false;
@@ -3339,11 +3462,132 @@
     });
     const headerFridgeBtn = document.getElementById('headerFridgeBtn');
     if (headerFridgeBtn) headerFridgeBtn.classList.toggle('active', tabName === 'fridge');
-    const titles = { catalog: 'レシピ一覧', recipes: '作れるレシピ', fridge: '在庫（冷蔵庫）', shopping: '買い物' };
+    const titles = { catalog: 'レシピ一覧', recipes: '作れるレシピ', meals: '献立・作った履歴', fridge: '在庫（冷蔵庫）', shopping: '買い物' };
     document.getElementById('headerTitle').textContent = titles[tabName] || 'レシピ一覧';
+    if (tabName === 'meals') renderMealsTab();
     if (tabName === 'catalog' || tabName === 'recipes') {
       setTimeout(hydrateVisiblePhotos, 30);
     }
+  }
+
+  function formatMealDateJa(ymd) {
+    const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return ymd || '日付未設定';
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const w = ['日', '月', '火', '水', '木', '金', '土'][d.getDay()];
+    return `${Number(m[2])}/${Number(m[3])}(${w})`;
+  }
+
+  function populateMealRecipeSelect(selectedId) {
+    const sel = document.getElementById('mealLogRecipeSelect');
+    if (!sel) return;
+    const list = Array.isArray(state.recipes) ? state.recipes : [];
+    sel.innerHTML = '<option value="">（レシピ帳と紐付けず自由入力）</option>' +
+      list.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml((r.emoji || '🍳') + ' ' + r.title)}</option>`).join('');
+    sel.value = selectedId || '';
+  }
+
+  function setMealModalStatus(status) {
+    const st = status === 'cooked' ? 'cooked' : 'planned';
+    const hiddenEl = document.getElementById('mealLogStatusInput');
+    if (hiddenEl) hiddenEl.value = st;
+    document.querySelectorAll('#mealLogStatusSeg .meal-status-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.mealStatus === st);
+    });
+  }
+
+  function openMealLogModal(prefill = {}) {
+    const backdrop = document.getElementById('mealLogSheetBackdrop');
+    if (!backdrop) return;
+    const isEdit = Boolean(prefill.id);
+    document.getElementById('mealLogSheetTitle').textContent = isEdit ? '✏️ 料理記録を編集' : '📅 作る予定・作った料理を登録';
+    document.getElementById('mealLogEditId').value = prefill.id || '';
+    setMealModalStatus(prefill.status || 'planned');
+    document.getElementById('mealLogDateInput').value = prefill.date || localTodayYmdStr();
+    document.getElementById('mealLogSlotSelect').value = prefill.mealSlot !== undefined ? prefill.mealSlot : '夜';
+    populateMealRecipeSelect(prefill.recipeId || '');
+    document.getElementById('mealLogTitleInput').value = prefill.title || '';
+    document.getElementById('mealLogMemoInput').value = prefill.memo || '';
+    backdrop.hidden = false;
+    updateBodyScrollLock();
+  }
+
+  function closeMealLogModal() {
+    const backdrop = document.getElementById('mealLogSheetBackdrop');
+    if (backdrop) backdrop.hidden = true;
+    updateBodyScrollLock();
+  }
+
+  function renderMealsTab() {
+    const plannedWrap = document.getElementById('mealsPlannedWrap');
+    const cookedWrap = document.getElementById('mealsCookedWrap');
+    const plannedList = document.getElementById('mealsPlannedList');
+    const cookedList = document.getElementById('mealsCookedList');
+    const plannedBadge = document.getElementById('mealsPlannedBadge');
+    const cookedBadge = document.getElementById('mealsCookedBadge');
+    if (!plannedList || !cookedList) return;
+
+    const q = normalizeText((document.getElementById('mealsSearchInput')?.value || '').trim());
+    const all = Array.isArray(state.mealLogs) ? state.mealLogs : [];
+    const filtered = q
+      ? all.filter(m => normalizeText(m.title).includes(q) || normalizeText(m.memo).includes(q))
+      : all;
+
+    const planned = filtered
+      .filter(m => m && m.status === 'planned')
+      .sort((a, b) => String(a.date || '9999-99-99').localeCompare(String(b.date || '9999-99-99')));
+    const cooked = filtered
+      .filter(m => m && m.status !== 'planned')
+      .sort((a, b) => {
+        if (a.date !== b.date) return String(b.date || '').localeCompare(String(a.date || ''));
+        return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+      });
+
+    if (plannedBadge) plannedBadge.textContent = `${planned.length}件`;
+    if (cookedBadge) cookedBadge.textContent = `${cooked.length}件`;
+    if (plannedWrap) plannedWrap.hidden = mealFilter === 'cooked';
+    if (cookedWrap) cookedWrap.hidden = mealFilter === 'planned';
+
+    const buildCardHtml = (m, isPlanned) => {
+      const linkedRecipe = m.recipeId ? state.recipes.find(r => r.id === m.recipeId) : null;
+      let missingNames = [];
+      if (isPlanned && linkedRecipe) {
+        const ev = evaluateRecipe(linkedRecipe);
+        missingNames = (ev.missingFood || []).map(x => x.name).filter(Boolean);
+      }
+      const slotTxt = m.mealSlot ? ` ${m.mealSlot}` : '';
+      return `
+        <div class="meal-card ${isPlanned ? 'is-planned' : 'is-cooked'}" data-meal-id="${escapeHtml(m.id)}">
+          <div class="meal-card-top">
+            <div style="min-width:0;flex:1;">
+              <span class="meal-date-badge">${isPlanned ? '📅' : '🍳'} ${escapeHtml(formatMealDateJa(m.date) + slotTxt)}</span>
+              <div class="meal-card-title ${linkedRecipe ? 'is-link' : ''}" ${linkedRecipe ? `data-open-recipe-id="${escapeHtml(linkedRecipe.id)}"` : ''}>
+                ${linkedRecipe ? escapeHtml((linkedRecipe.emoji || '🍽️') + ' ') : ''}${escapeHtml(m.title)}
+              </div>
+            </div>
+          </div>
+          ${m.memo ? `<div class="meal-card-memo">💬 ${escapeHtml(m.memo)}</div>` : ''}
+          <div class="meal-card-actions">
+            ${isPlanned
+              ? `<button type="button" class="meal-act-btn primary" data-meal-act="mark-cooked">🍳 作った！</button>`
+              : `<button type="button" class="meal-act-btn primary" data-meal-act="plan-again">🔁 また作る</button>`}
+            ${isPlanned && missingNames.length > 0
+              ? `<button type="button" class="meal-act-btn shop" data-meal-act="add-missing" data-missing="${escapeHtml(missingNames.join('||'))}" data-meal-date="${escapeHtml(m.date)}">🛒 不足${missingNames.length}品</button>`
+              : ''}
+            <button type="button" class="meal-act-btn" data-meal-act="edit">✏️ 編集</button>
+            <button type="button" class="meal-act-btn danger" data-meal-act="delete">✕</button>
+          </div>
+        </div>
+      `;
+    };
+
+    plannedList.innerHTML = planned.length > 0
+      ? planned.map(m => buildCardHtml(m, true)).join('')
+      : '<div class="meal-empty">作る予定はまだありません。<br />上のボタンやレシピ詳細から「ここでこれを作る！」と登録できます。</div>';
+
+    cookedList.innerHTML = cooked.length > 0
+      ? cooked.map(m => buildCardHtml(m, false)).join('')
+      : '<div class="meal-empty">作った料理の履歴はまだありません。<br />レシピの「🍳 作った！」や上のボタンから記録できます。</div>';
   }
 
   function escapeHtml(str) {
@@ -3455,6 +3699,119 @@
 
     const fridgeSearchInput = document.getElementById('fridgeSearchInput');
     if (fridgeSearchInput) fridgeSearchInput.addEventListener('input', renderFridgeTab);
+
+    // 📅 献立・作った履歴タブ イベント配線
+    const openNewMealBtn = document.getElementById('openNewMealPlanBtn');
+    if (openNewMealBtn) {
+      openNewMealBtn.addEventListener('click', () => {
+        openMealLogModal({ status: mealFilter === 'cooked' ? 'cooked' : 'planned', date: localTodayYmdStr(), mealSlot: '夜' });
+      });
+    }
+    const closeMealBtn = document.getElementById('closeMealLogSheetBtn');
+    if (closeMealBtn) closeMealBtn.addEventListener('click', closeMealLogModal);
+    const mealBackdrop = document.getElementById('mealLogSheetBackdrop');
+    if (mealBackdrop) {
+      mealBackdrop.addEventListener('click', e => {
+        if (e.target.id === 'mealLogSheetBackdrop') closeMealLogModal();
+      });
+    }
+    document.querySelectorAll('#mealLogStatusSeg .meal-status-btn').forEach(btn => {
+      btn.addEventListener('click', () => setMealModalStatus(btn.dataset.mealStatus));
+    });
+    const mealRecipeSel = document.getElementById('mealLogRecipeSelect');
+    if (mealRecipeSel) {
+      mealRecipeSel.addEventListener('change', () => {
+        const rid = mealRecipeSel.value;
+        const r = state.recipes.find(x => x.id === rid);
+        const titleInput = document.getElementById('mealLogTitleInput');
+        if (r && titleInput) titleInput.value = r.title;
+      });
+    }
+    const mealLogForm = document.getElementById('mealLogForm');
+    if (mealLogForm) {
+      mealLogForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const entry = {
+          id: document.getElementById('mealLogEditId').value.trim(),
+          status: document.getElementById('mealLogStatusInput').value,
+          date: document.getElementById('mealLogDateInput').value || localTodayYmdStr(),
+          mealSlot: document.getElementById('mealLogSlotSelect').value,
+          recipeId: document.getElementById('mealLogRecipeSelect').value,
+          title: document.getElementById('mealLogTitleInput').value.trim(),
+          memo: document.getElementById('mealLogMemoInput').value.trim()
+        };
+        if (!entry.title) return;
+        closeMealLogModal();
+        await recordMealLogEntry(entry);
+        showToast(entry.status === 'planned'
+          ? `📅 ${formatMealDateJa(entry.date)} に「${entry.title}」を作る予定へ登録しました！`
+          : `🍳 ${formatMealDateJa(entry.date)}「${entry.title}」を作った履歴へ記録しました！`);
+      });
+    }
+    document.querySelectorAll('.meals-seg-btn[data-meal-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        mealFilter = btn.dataset.mealFilter || 'all';
+        document.querySelectorAll('.meals-seg-btn[data-meal-filter]').forEach(b => {
+          b.classList.toggle('active', b.dataset.mealFilter === mealFilter);
+        });
+        renderMealsTab();
+      });
+    });
+    const mealsSearchInput = document.getElementById('mealsSearchInput');
+    if (mealsSearchInput) mealsSearchInput.addEventListener('input', renderMealsTab);
+
+    ['mealsPlannedList', 'mealsCookedList'].forEach(listId => {
+      const el = document.getElementById(listId);
+      if (!el) return;
+      el.addEventListener('click', (e) => {
+        const openRec = e.target.closest('[data-open-recipe-id]');
+        if (openRec) {
+          const rec = state.recipes.find(r => r.id === openRec.dataset.openRecipeId);
+          if (rec) openRecipeDetail(rec);
+          return;
+        }
+        const actBtn = e.target.closest('[data-meal-act]');
+        const card = e.target.closest('[data-meal-id]');
+        if (!actBtn || !card) return;
+        const mid = card.dataset.mealId;
+        const m = (state.mealLogs || []).find(x => x.id === mid);
+        if (!m) return;
+        const act = actBtn.dataset.mealAct;
+        if (act === 'mark-cooked') {
+          void toggleMealLogStatusAction(mid, 'cooked');
+        } else if (act === 'plan-again') {
+          openMealLogModal({
+            status: 'planned',
+            date: localTodayYmdStr(),
+            mealSlot: m.mealSlot || '夜',
+            recipeId: m.recipeId || '',
+            title: m.title,
+            memo: ''
+          });
+        } else if (act === 'add-missing') {
+          const names = String(actBtn.dataset.missing || '').split('||').filter(Boolean);
+          const mDate = actBtn.dataset.mealDate || '';
+          names.forEach(nm => {
+            if (IS_HUB_EMBED) {
+              try {
+                window.parent.postMessage({
+                  type: 'life-hub:add-paircal-shopping',
+                  title: nm,
+                  date: mDate,
+                  hasDate: Boolean(mDate),
+                  skipGas: true
+                }, '*');
+              } catch {}
+            }
+          });
+          showToast(`🛒 不足食材 ${names.length}品を共有買い物リストへ追加しました！`);
+        } else if (act === 'edit') {
+          openMealLogModal(m);
+        } else if (act === 'delete') {
+          void deleteMealLogAction(mid);
+        }
+      });
+    });
 
     const settingsFridgeSearchInput = document.getElementById('settingsFridgeSearchInput');
     if (settingsFridgeSearchInput) settingsFridgeSearchInput.addEventListener('input', renderRestockGrid);

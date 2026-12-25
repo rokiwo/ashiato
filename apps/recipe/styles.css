@@ -2078,8 +2078,8 @@ html.hub-embed .brand-icon {
 
 html.hub-embed .hub-recipe-seg {
   display: grid !important;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
   position: fixed;
   top: 52px;
   left: 0;
@@ -2088,7 +2088,7 @@ html.hub-embed .hub-recipe-seg {
   background: rgba(250, 248, 245, 0.96);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  padding: 4px 14px 10px;
+  padding: 4px 10px 9px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -2103,15 +2103,15 @@ html.hub-embed .main-content {
   border: none;
   background: #ECE7DF;
   color: #57534E;
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   font-weight: 800;
   font-family: inherit;
-  padding: 7px 4px;
+  padding: 7px 2px;
   border-radius: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -2148,5 +2148,241 @@ html.hub-embed .main-content {
 
 .recipe-acc-body {
   padding: 0 12px 12px;
+}
+
+/* ============================================================
+ * 📅 献立予定・過去に作った料理一覧タブ
+ * ============================================================ */
+.meals-top-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.meals-seg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  background: #ECE7DF;
+  padding: 3px;
+  border-radius: 11px;
+}
+
+.meals-seg-btn {
+  border: none;
+  background: transparent;
+  color: #57534E;
+  font-size: 0.76rem;
+  font-weight: 800;
+  font-family: inherit;
+  padding: 6px 4px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.meals-seg-btn.active {
+  background: #FFFFFF;
+  color: var(--primary-dark);
+  box-shadow: 0 1px 4px rgba(28, 25, 23, 0.08);
+}
+
+.meals-section {
+  margin-bottom: 16px;
+}
+
+.meals-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.84rem;
+  font-weight: 900;
+  color: var(--text);
+  padding: 2px 2px 6px;
+  border-bottom: 1.5px solid var(--border);
+  margin-bottom: 8px;
+}
+
+.meals-sec-cnt {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--text-muted);
+  background: var(--surface-muted);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.meals-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.meal-card {
+  background: #FFFFFF;
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  box-shadow: 0 2px 6px rgba(28, 25, 23, 0.04);
+}
+
+.meal-card.is-planned {
+  border-color: #FDBA74;
+  background: #FFFBF5;
+}
+
+.meal-card.is-cooked {
+  border-color: #A7F3D0;
+  background: #FFFFFF;
+}
+
+.meal-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.meal-date-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.74rem;
+  font-weight: 900;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #FFEDD5;
+  color: #C2410C;
+  white-space: nowrap;
+}
+
+.meal-card.is-cooked .meal-date-badge {
+  background: #DCFCE7;
+  color: #15803D;
+}
+
+.meal-card-title {
+  font-size: 0.96rem;
+  font-weight: 900;
+  color: var(--text);
+  line-height: 1.35;
+  margin-top: 3px;
+  word-break: break-word;
+}
+
+.meal-card-title.is-link {
+  color: var(--primary-dark);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: rgba(234, 88, 12, 0.35);
+  text-underline-offset: 2px;
+}
+
+.meal-card-memo {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.meal-card-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border);
+}
+
+.meal-act-btn {
+  border: 1px solid var(--border);
+  background: #FFFFFF;
+  color: var(--text);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.meal-act-btn.primary {
+  border-color: #10B981;
+  background: #ECFDF5;
+  color: #047857;
+}
+
+.meal-act-btn.shop {
+  border-color: #FDBA74;
+  background: #FFF7ED;
+  color: #C2410C;
+}
+
+.meal-act-btn.danger {
+  border-color: #FECACA;
+  background: #FEF2F2;
+  color: #DC2626;
+  margin-left: auto;
+}
+
+.meal-empty {
+  text-align: center;
+  padding: 16px 10px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--bg);
+  border-radius: 12px;
+  border: 1px dashed var(--border);
+}
+
+.meal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.meal-status-seg {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  background: #ECE7DF;
+  padding: 4px;
+  border-radius: 12px;
+}
+
+.meal-status-btn {
+  border: none;
+  background: transparent;
+  color: #57534E;
+  font-size: 0.8rem;
+  font-weight: 900;
+  font-family: inherit;
+  padding: 8px 6px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.meal-status-btn.active {
+  background: #FFFFFF;
+  color: var(--primary-dark);
+  box-shadow: 0 2px 6px rgba(28, 25, 23, 0.08);
+}
+
+.meal-form-grid2 {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 8px;
+}
+
+.recipe-detail-footer-row {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 8px;
 }
 

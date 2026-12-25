@@ -2163,7 +2163,14 @@
       const m = document.getElementById('hubManualModal');
       if (m) m.hidden = false;
     } else if (msg.type === 'life-hub:add-paircal-shopping' && msg.title) {
-      handleHomeAddShopping(msg.title, { silent: true, silentDup: true, skipGas: !!msg.skipGas });
+      handleHomeAddShopping(msg.title, {
+        silent: true,
+        silentDup: true,
+        skipGas: !!msg.skipGas,
+        date: msg.date || '',
+        hasDate: Boolean(msg.hasDate && msg.date),
+        place: msg.place || ''
+      });
     } else if (msg.type === 'life-hub:remove-paircal-shopping' && msg.title) {
       handleHomeRemoveShoppingByTitle(msg.title);
     } else if (msg.type === 'life-hub:paircal-updated') {

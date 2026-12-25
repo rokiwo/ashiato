@@ -15,7 +15,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
   <link rel="manifest" href="./manifest.json?v=5" />
-  <link rel="stylesheet" href="./styles.css?v=8.0.18" />
+  <link rel="stylesheet" href="./styles.css?v=8.0.19" />
 </head>
 <body>
   <div class="app-shell">
@@ -40,10 +40,11 @@
       </div>
     </header>
 
-    <!-- Hub統合モード用：上部固定3タブ切替バー（買い物はペアカレ＆ホームへ一本化） -->
+    <!-- Hub統合モード用：上部固定4タブ切替バー（一覧・作れる・献立履歴・在庫） -->
     <div id="hubRecipeSeg" class="hub-recipe-seg" role="tablist" aria-label="レシピ機能切替" hidden>
       <button type="button" role="tab" aria-selected="true" class="hub-rseg-btn active" data-tab="catalog">一覧 <span id="topCatalogCount" class="hub-rseg-cnt" hidden>0</span></button>
       <button type="button" role="tab" aria-selected="false" class="hub-rseg-btn" data-tab="recipes">作れる <span id="topReadyCount" class="hub-rseg-cnt" hidden>0</span></button>
+      <button type="button" role="tab" aria-selected="false" class="hub-rseg-btn" data-tab="meals">献立・履歴 <span id="topMealsCount" class="hub-rseg-cnt" hidden>0</span></button>
       <button type="button" role="tab" aria-selected="false" class="hub-rseg-btn" data-tab="fridge">在庫 <span id="topFridgeCount" class="hub-rseg-cnt" hidden>0</span></button>
     </div>
 
@@ -149,6 +150,40 @@
         <button type="button" class="btn-secondary full" id="openFridgeInitFromPanelBtn" style="margin-top:8px;">
           ⚙️ 冷蔵庫の中身を一括設定・新規追加する
         </button>
+      </section>
+
+      <!-- タブ3.5：献立予定 ＆ 過去に作った料理一覧（夫婦共有・GAS同期） -->
+      <section class="tab-panel" id="tab-meals" aria-label="献立・作った履歴">
+        <div class="meals-top-actions">
+          <button type="button" class="btn-primary full" id="openNewMealPlanBtn">📅 作る予定・作った料理を登録</button>
+          <div class="meals-filter-row">
+            <div class="meals-seg" role="tablist" aria-label="献立表示切替">
+              <button type="button" class="meals-seg-btn active" data-meal-filter="all">すべて</button>
+              <button type="button" class="meals-seg-btn" data-meal-filter="planned">📅 作る予定</button>
+              <button type="button" class="meals-seg-btn" data-meal-filter="cooked">🍳 作った履歴</button>
+            </div>
+          </div>
+          <div class="search-wrap" style="margin-top:6px;">
+            <span class="search-icon" aria-hidden="true">🔍</span>
+            <input type="search" id="mealsSearchInput" class="text-input search-input" placeholder="料理名・メモで検索（例：カレー）" autocomplete="off" />
+          </div>
+        </div>
+
+        <div id="mealsPlannedWrap" class="meals-section">
+          <div class="meals-sec-head">
+            <span>📅 これからの作る予定（献立）</span>
+            <span id="mealsPlannedBadge" class="meals-sec-cnt">0件</span>
+          </div>
+          <div id="mealsPlannedList" class="meals-list"></div>
+        </div>
+
+        <div id="mealsCookedWrap" class="meals-section">
+          <div class="meals-sec-head">
+            <span>🍳 過去に作った料理一覧</span>
+            <span id="mealsCookedBadge" class="meals-sec-cnt">0件</span>
+          </div>
+          <div id="mealsCookedList" class="meals-list"></div>
+        </div>
       </section>
 
       <!-- タブ4：買い物（Google ToDoリスト同期） -->
@@ -289,7 +324,7 @@
         <div class="skill-prompt-section">
           <button type="button" id="openHubManualFromRecipeBtn" class="btn-secondary full" style="display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:4px;">📖 使い方・説明書を開く</button>
           <p class="field-help" id="aiUsageStatusText" style="text-align:right;margin-top:6px;">本日のAI利用: -- / 15回</p>
-          <p class="field-help" style="text-align:right;margin-top:2px;">アプリバージョン: <strong>v8.0.18</strong></p>
+          <p class="field-help" style="text-align:right;margin-top:2px;">アプリバージョン: <strong>v8.0.19</strong></p>
         </div>
 
         <details id="recipeSkillAcc" class="recipe-acc" style="margin-top:14px;">
@@ -459,6 +494,63 @@
     </div>
   </div>
 
+  <!-- 献立予定・作った料理 登録/編集ボトムシート -->
+  <div class="sheet-backdrop" id="mealLogSheetBackdrop" hidden>
+    <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="mealLogSheetTitle">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h2 id="mealLogSheetTitle" class="sheet-title">📅 作る予定・作った料理を登録</h2>
+        <button class="icon-btn" id="closeMealLogSheetBtn" aria-label="閉じる">✕</button>
+      </div>
+      <div class="sheet-body">
+        <form id="mealLogForm" class="meal-form">
+          <input type="hidden" id="mealLogEditId" value="" />
+          <input type="hidden" id="mealLogStatusInput" value="planned" />
+
+          <div class="meal-status-seg" id="mealLogStatusSeg">
+            <button type="button" class="meal-status-btn active" data-meal-status="planned">📅 これから作る（予定）</button>
+            <button type="button" class="meal-status-btn" data-meal-status="cooked">🍳 作った！（過去記録）</button>
+          </div>
+
+          <div class="meal-form-grid2">
+            <div class="form-group">
+              <label for="mealLogDateInput">日付</label>
+              <input type="date" id="mealLogDateInput" class="text-input" required />
+            </div>
+            <div class="form-group">
+              <label for="mealLogSlotSelect">時間帯</label>
+              <select id="mealLogSlotSelect" class="text-input">
+                <option value="夜">🌙 夜ごはん</option>
+                <option value="昼">☀️ 昼ごはん</option>
+                <option value="朝">🌅 朝ごはん</option>
+                <option value="">指定なし</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="mealLogRecipeSelect">レシピ帳から選ぶ（任意）</label>
+            <select id="mealLogRecipeSelect" class="text-input">
+              <option value="">（レシピ帳と紐付けず自由入力）</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="mealLogTitleInput">料理名 *</label>
+            <input type="text" id="mealLogTitleInput" class="text-input" required placeholder="例：豚の生姜焼き、カレー、鍋" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label for="mealLogMemoInput">メモ・感想（任意）</label>
+            <input type="text" id="mealLogMemoInput" class="text-input" placeholder="例：好評だった！次は少し甘めに" autocomplete="off" />
+          </div>
+
+          <button type="submit" class="btn-primary full" id="mealLogSubmitBtn">保存する（ふたりに共有）</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
   <!-- AIアレンジシート -->
   <div class="sheet-backdrop" id="aiSheetBackdrop" hidden>
     <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="aiSheetTitle">
@@ -499,7 +591,7 @@
       }
     });
   </script>
-  <script src="./app.js?v=8.0.18"></script>
+  <script src="./app.js?v=8.0.19"></script>
   <!-- Unified receipt flow handled by hub -->
   <script>
     if ('serviceWorker' in navigator) {
