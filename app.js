@@ -2113,8 +2113,9 @@
     const lines = cleanedText.split(/\r?\n/);
 
     let storeName = 'ハローズ';
-    let currentDate = todayYmd();
-    let currentEndDate = '';
+    const today = todayYmd();
+    let currentDate = today;
+    let currentRangeNote = ''; // 期間特売・月間セール等はカレンダーに毎日帯登録せず、登録日（今日）のみ＋メモ保持
     const items = [];
 
     for (let i = 0; i < lines.length; i++) {
@@ -2140,20 +2141,28 @@
         continue;
       }
 
-      // 2. 日付ヘッダー: [2026-12-26] / [2026-12-26〜2026-12-28] / 【12/26(土)】
+      // 2. 日付・期間・月間セールヘッダー: [2026-12-26] / [2026-12-01〜2026-12-31] / [月間セール] / 【日付指定なし】
       const isDateBracket = /^[\[\【]/.test(line) && /[\]\】]$/.test(line);
       if (isDateBracket || (/^\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}/.test(line) && !line.includes('|'))) {
         const inner = line.replace(/^[\[\【\s]+|[\]\】\s]+$/g, '');
         const rangeParts = inner.split(/[〜~～]|\s+[-ー－]\s+/);
-        if (rangeParts.length >= 2 && parseSingleDateToken(rangeParts[0]) && parseSingleDateToken(rangeParts[1])) {
-          currentDate = parseSingleDateToken(rangeParts[0]);
-          currentEndDate = parseSingleDateToken(rangeParts[1]);
+        const startTok = rangeParts.length >= 2 ? parseSingleDateToken(rangeParts[0]) : '';
+        const endTok = rangeParts.length >= 2 ? parseSingleDateToken(rangeParts[1]) : '';
+        if (startTok && endTok && endTok > startTok) {
+          // 期間特売・月間セールは毎日帯登録せず、登録した日（今日）の1日のみに登録＋メモに期間を記録
+          currentDate = today;
+          currentRangeNote = `期間: ${startTok.slice(5).replace('-', '/')}〜${endTok.slice(5).replace('-', '/')}`;
           continue;
         }
         const single = parseSingleDateToken(inner);
         if (single) {
           currentDate = single;
-          currentEndDate = '';
+          currentRangeNote = '';
+          continue;
+        }
+        if (/月間|期間|通年|いつでも|随時|指定なし|お買い得|特売|セール|今月/.test(inner)) {
+          currentDate = today;
+          currentRangeNote = inner;
           continue;
         }
       }
@@ -2177,7 +2186,7 @@
         items.push({
           id: 'fl_' + i + '_' + Math.random().toString(36).slice(2, 6),
           date: currentDate,
-          endDate: currentEndDate,
+          rangeNote: currentRangeNote,
           name,
           priceNote,
           selected: false
@@ -2188,7 +2197,7 @@
     return { storeName: storeName || 'ハローズ', items };
   }
 
-  function formatFlyerDateLabel(ymd, endYmd) {
+  function formatFlyerDateLabel(ymd, rangeNote) {
     const fmt = (s) => {
       const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
       if (!m) return s;
@@ -2196,7 +2205,7 @@
       const w = ['日', '月', '火', '水', '木', '金', '土'][dt.getDay()];
       return `${Number(m[2])}/${Number(m[3])}(${w})`;
     };
-    return endYmd && endYmd > ymd ? `${fmt(ymd)} 〜 ${fmt(endYmd)}` : fmt(ymd);
+    return rangeNote ? `${fmt(ymd)} 登録（${rangeNote}）` : fmt(ymd);
   }
 
   async function populateFlyerStoreSelect(detectedName) {
@@ -2252,14 +2261,14 @@
 
     const groups = new Map();
     flyerState.items.forEach((it) => {
-      const gk = `${it.date}|${it.endDate || ''}`;
-      if (!groups.has(gk)) groups.set(gk, { date: it.date, endDate: it.endDate, items: [] });
+      const gk = `${it.date}|${it.rangeNote || ''}`;
+      if (!groups.has(gk)) groups.set(gk, { date: it.date, rangeNote: it.rangeNote || '', items: [] });
       groups.get(gk).items.push(it);
     });
 
     listEl.innerHTML = Array.from(groups.values()).map((grp) => `
       <div class="flyer-date-group">
-        <div class="flyer-date-head">📅 ${escapeHtml(formatFlyerDateLabel(grp.date, grp.endDate))}</div>
+        <div class="flyer-date-head">📅 ${escapeHtml(formatFlyerDateLabel(grp.date, grp.rangeNote))}</div>
         ${grp.items.map((it) => `
           <button type="button" class="flyer-pick-card ${it.selected ? 'selected' : ''}" data-flyer-id="${escapeHtml(it.id)}">
             <span class="flyer-pick-chk">${it.selected ? '✓' : ''}</span>
@@ -2363,8 +2372,8 @@
     if (groupByDate) {
       const byDay = new Map();
       picked.forEach((it) => {
-        const k = `${it.date}|${it.endDate || ''}`;
-        if (!byDay.has(k)) byDay.set(k, { date: it.date, endDate: it.endDate, items: [] });
+        const k = it.date;
+        if (!byDay.has(k)) byDay.set(k, { date: it.date, items: [] });
         byDay.get(k).items.push(it);
       });
       byDay.forEach((grp) => {
@@ -2373,12 +2382,14 @@
           return shortPrice && shortPrice.length <= 10 ? `${x.name}(${shortPrice})` : x.name;
         });
         const title = titleParts.join('・');
-        const memo = grp.items.map((x) => `・${x.name}${x.priceNote ? '：' + x.priceNote : ''}`).join('\n');
+        const memo = grp.items.map((x) => {
+          const extra = [x.priceNote, x.rangeNote].filter(Boolean).join(' / ');
+          return `・${x.name}${extra ? '：' + extra : ''}`;
+        }).join('\n');
         const evId = 'flyer_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
         pStore.events[evId] = {
           id: evId,
           date: grp.date,
-          ...(grp.endDate && grp.endDate > grp.date ? { endDate: grp.endDate } : {}),
           title,
           categoryId: targetCat.id,
           color: targetCat.accentColor || '#F97316',
@@ -2398,16 +2409,16 @@
       picked.forEach((it) => {
         const shortPrice = it.priceNote ? it.priceNote.replace(/[（(][^）)]*[）)]/g, '').trim() : '';
         const title = shortPrice && shortPrice.length <= 12 ? `${it.name} ${shortPrice}` : it.name;
+        const memo = [it.priceNote, it.rangeNote].filter(Boolean).join(' / ');
         const evId = 'flyer_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
         pStore.events[evId] = {
           id: evId,
           date: it.date,
-          ...(it.endDate && it.endDate > it.date ? { endDate: it.endDate } : {}),
           title,
           categoryId: targetCat.id,
           color: targetCat.accentColor || '#F97316',
           isAllDay: true,
-          memo: it.priceNote || '',
+          memo,
           isTask: false,
           isShoppingItem: false,
           notifyTarget: 'both',
@@ -2422,16 +2433,20 @@
 
     await savePaircalStore(pStore);
 
+    let addedShopCount = 0;
     if (alsoShopping) {
+      const eventOnlyRe = /ポイント\d*倍|デー$|セール$|割引$|全品|キャンペーン|会員|カード/;
       for (const it of picked) {
+        if (eventOnlyRe.test(String(it.name || '').trim())) continue;
         await handleHomeAddShopping(it.name, { silent: true, silentDup: true });
+        addedShopCount++;
       }
     }
 
     document.getElementById('hubFlyerModal').hidden = true;
     await refreshCalendarCard(false);
     notifyPaircalStoreChanged(false);
-    showToast(`✅ 「${targetCat.label}」へ ${createdCount} 件登録しました！${alsoShopping ? '（買い物リストにも追加）' : ''}`);
+    showToast(`✅ 「${targetCat.label}」へ ${createdCount} 件登録しました！${addedShopCount > 0 ? `（買い物リストへ ${addedShopCount} 品追加）` : ''}`);
   }
 
   async function init() {
