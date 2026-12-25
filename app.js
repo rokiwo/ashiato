@@ -1624,6 +1624,27 @@
     }
   }
 
+  async function handleHomeRemoveShoppingByTitle(rawTitle) {
+    const targetKey = normalizeItemKey(rawTitle);
+    if (!targetKey) return;
+    const pStore = await loadPaircalStore(true);
+    if (!pStore || !pStore.events) return;
+    const nowIso = new Date().toISOString();
+    let changed = false;
+    Object.values(pStore.events).forEach((ev) => {
+      if (ev && !ev.deletedAt && !ev.isCompleted && isShoppingEvent(ev) && normalizeItemKey(ev.title) === targetKey) {
+        ev.deletedAt = nowIso;
+        ev.updatedAt = nowIso;
+        changed = true;
+      }
+    });
+    if (changed) {
+      await savePaircalStore(pStore);
+      await refreshCalendarCard(false);
+      notifyPaircalStoreChanged(true);
+    }
+  }
+
   async function handleHomeDeleteShopping(id) {
     const pStore = await loadPaircalStore();
     if (!pStore || !pStore.events || !pStore.events[id]) return;
@@ -1727,7 +1748,7 @@
     if (!fr) return;
     if (!fr.getAttribute('src') && fr.dataset.src) {
       pendingFrameMessages[tabKey].push(message);
-      fr.setAttribute('src', fr.dataset.src);
+      fr.setAttribute('src', buildFrameUrl(tabKey, fr.dataset.src));
       return;
     }
     if (frameReady[tabKey]) {
@@ -1936,7 +1957,9 @@
       const m = document.getElementById('hubManualModal');
       if (m) m.hidden = false;
     } else if (msg.type === 'life-hub:add-paircal-shopping' && msg.title) {
-      handleHomeAddShopping(msg.title, { silent: true, silentDup: true });
+      handleHomeAddShopping(msg.title, { silent: true, silentDup: true, skipGas: !!msg.skipGas });
+    } else if (msg.type === 'life-hub:remove-paircal-shopping' && msg.title) {
+      handleHomeRemoveShoppingByTitle(msg.title);
     } else if (msg.type === 'life-hub:paircal-updated') {
       refreshCalendarCard(true);
     } else if (msg.type === 'life-hub:kakeibo-updated') {

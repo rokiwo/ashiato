@@ -961,11 +961,14 @@
         showToast(summaryMsg);
         showHomeView();
         await loadBatches(true);
-        const completedTasks = (Array.isArray(editedData && editedData.taskMatches) ? editedData.taskMatches : [])
-          .filter((tm) => tm && tm.selected !== false)
+        const rawMatches = Array.isArray(editedData && editedData.matchedTasks)
+          ? editedData.matchedTasks
+          : (Array.isArray(editedData && editedData.taskMatches) ? editedData.taskMatches : []);
+        const completedTasks = rawMatches
+          .filter((tm) => tm && tm.checked !== false && tm.selected !== false)
           .map((tm) => ({
             taskId: String(tm.taskId || ''),
-            title: String(tm.taskTitle || tm.title || '')
+            title: String(tm.title || tm.taskTitle || '')
           }))
           .filter((tm) => tm.taskId || tm.title);
         notifyParent({

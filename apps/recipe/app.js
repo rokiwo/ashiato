@@ -1102,7 +1102,11 @@
   }
 
   async function removeTaskOnly(taskId, labelName) {
+    if (IS_HUB_EMBED && labelName) {
+      try { window.parent.postMessage({ type: 'life-hub:remove-paircal-shopping', title: labelName }, '*'); } catch {}
+    }
     if (!taskId) return;
+    const removed = state.tasks.find(t => t.id === taskId) || {};
     state.tasks = state.tasks.filter(t => t.id !== taskId);
     saveCache();
     renderAll();
@@ -1129,6 +1133,11 @@
     const localTaskRes = addTaskLocally(target.name, target);
     const localTempTask = localTaskRes.task || null;
     let canceledBeforeSync = false;
+    if (IS_HUB_EMBED && localTaskRes.added) {
+      try {
+        window.parent.postMessage({ type: 'life-hub:add-paircal-shopping', title: target.name, skipGas: true }, '*');
+      } catch {}
+    }
     saveCache();
     renderAll();
 
@@ -1188,6 +1197,9 @@
     target.updatedAt = new Date().toISOString();
     if (taskId) {
       state.tasks = state.tasks.filter(t => t.id !== taskId);
+      if (IS_HUB_EMBED && target.name) {
+        try { window.parent.postMessage({ type: 'life-hub:remove-paircal-shopping', title: target.name }, '*'); } catch {}
+      }
     }
     saveCache();
     renderAll();
@@ -1652,7 +1664,7 @@
     const label = matched ? matched.name : ingredientName;
     if (IS_HUB_EMBED) {
       try {
-        window.parent.postMessage({ type: 'life-hub:add-paircal-shopping', title: label }, '*');
+        window.parent.postMessage({ type: 'life-hub:add-paircal-shopping', title: label, skipGas: true }, '*');
       } catch {}
     }
     const prevTasks = cloneObj(state.tasks);
