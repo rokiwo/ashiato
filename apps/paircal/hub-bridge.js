@@ -612,12 +612,12 @@
       readySent = true;
       window.parent.postMessage({ type: 'life-hub:paircal-ready' }, '*');
     }
-    // ユーザー操作後にホームの予定・タスクを再描画（250ms高速反映）
+    // ユーザー操作後にホームの予定・タスクを再描画（120ms超高速反映）
     document.addEventListener('click', () => {
       clearTimeout(notifyTimer);
       notifyTimer = setTimeout(() => {
         window.parent.postMessage({ type: 'life-hub:paircal-updated' }, '*');
-      }, 250);
+      }, 120);
     }, true);
   }
 

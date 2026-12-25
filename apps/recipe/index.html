@@ -15,7 +15,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
   <link rel="manifest" href="./manifest.json?v=5" />
-  <link rel="stylesheet" href="./styles.css?v=8.0.19" />
+  <link rel="stylesheet" href="./styles.css?v=8.0.20" />
 </head>
 <body>
   <div class="app-shell">
@@ -324,7 +324,7 @@
         <div class="skill-prompt-section">
           <button type="button" id="openHubManualFromRecipeBtn" class="btn-secondary full" style="display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:4px;">📖 使い方・説明書を開く</button>
           <p class="field-help" id="aiUsageStatusText" style="text-align:right;margin-top:6px;">本日のAI利用: -- / 15回</p>
-          <p class="field-help" style="text-align:right;margin-top:2px;">アプリバージョン: <strong>v8.0.19</strong></p>
+          <p class="field-help" style="text-align:right;margin-top:2px;">アプリバージョン: <strong>v8.0.20</strong></p>
         </div>
 
         <details id="recipeSkillAcc" class="recipe-acc" style="margin-top:14px;">
@@ -529,10 +529,19 @@
           </div>
 
           <div class="form-group">
-            <label for="mealLogRecipeSelect">レシピ帳から選ぶ（任意）</label>
-            <select id="mealLogRecipeSelect" class="text-input">
-              <option value="">（レシピ帳と紐付けず自由入力）</option>
-            </select>
+            <label>レシピ帳から探して選ぶ（項目別・キーワード検索）</label>
+            <input type="hidden" id="mealLogRecipeSelect" value="" />
+            <div class="meal-picker-cats" id="mealLogRecipeCatPills" role="tablist" aria-label="項目別フィルタ">
+              <button type="button" class="meal-cat-pill active" data-meal-cat="すべて">すべて</button>
+              <button type="button" class="meal-cat-pill" data-meal-cat="主菜">主菜</button>
+              <button type="button" class="meal-cat-pill" data-meal-cat="副菜">副菜</button>
+              <button type="button" class="meal-cat-pill" data-meal-cat="汁物">汁物</button>
+              <button type="button" class="meal-cat-pill" data-meal-cat="ご飯・麺">ご飯・麺</button>
+              <button type="button" class="meal-cat-pill" data-meal-cat="スイーツ">スイーツ</button>
+            </div>
+            <input type="search" id="mealLogRecipeSearchInput" class="text-input meal-picker-search" placeholder="🔍 料理名・食材・タグで検索（例：豚肉、カレー）" autocomplete="off" />
+            <div id="mealLogSelectedChip" class="meal-selected-chip" hidden></div>
+            <div id="mealLogRecipePickerList" class="meal-picker-list"></div>
           </div>
 
           <div class="form-group">
@@ -546,6 +555,7 @@
           </div>
 
           <button type="submit" class="btn-primary full" id="mealLogSubmitBtn">保存する（ふたりに共有）</button>
+          <button type="button" class="btn-danger-outline full" id="mealLogDeleteBtn" hidden style="margin-top:4px;">🗑️ この料理を献立から削除</button>
         </form>
       </div>
     </div>
@@ -591,7 +601,7 @@
       }
     });
   </script>
-  <script src="./app.js?v=8.0.19"></script>
+  <script src="./app.js?v=8.0.20"></script>
   <!-- Unified receipt flow handled by hub -->
   <script>
     if ('serviceWorker' in navigator) {

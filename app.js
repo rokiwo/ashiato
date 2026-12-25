@@ -7,7 +7,7 @@
   const DEFAULT_PROD_GAS_URL = 'https://script.google.com/macros/s/AKfycbyY3xqAnhJdvk9gd8Tf1ZU36cp_764ChF9tW7ZGlg8jK5a6y8-9Ssi4EcfB5UfA_dfBCQ/exec';
   const DEFAULT_PROD_PASS = 'fridge2026';
   const DEFAULT_SPLASH_MSG = '今日も一日お疲れ様💕';
-  const GAS_REFRESH_COOLDOWN_MS = 30000;
+  const GAS_REFRESH_COOLDOWN_MS = 10000;
 
   let currentTab = 'home';
   let currentHomeSub = 'today';
@@ -618,12 +618,55 @@
     return paircalStoreInFlight;
   }
 
-  async function savePaircalStore(nextStore) {
-    paircalStoreCache = nextStore;
+  function mergeRecordByUpdatedAt(baseMap, incomingMap) {
+    const out = Object.assign({}, baseMap || {});
+    Object.entries(incomingMap || {}).forEach(([k, inc]) => {
+      if (!inc || typeof inc !== 'object') return;
+      const cur = out[k];
+      if (!cur || typeof cur !== 'object') {
+        out[k] = inc;
+        return;
+      }
+      const curMs = Date.parse(cur.updatedAt || cur.deletedAt || cur.createdAt || '') || 0;
+      const incMs = Date.parse(inc.updatedAt || inc.deletedAt || inc.createdAt || '') || 0;
+      if (incMs >= curMs) {
+        out[k] = inc;
+      }
+    });
+    return out;
+  }
+
+  async function savePaircalStore(nextStore, opts = {}) {
+    let storeToWrite = nextStore;
+    if (!opts || !opts.replaceAll) {
+      // ペアカレ側の最新シフト・スタンプ等をホーム側の古いキャッシュで絶対に上書きしない安全マージ
+      let latest = null;
+      try {
+        latest = await readIdbKey('FutariCalDB', 'keyval', 'futarical_store_v1');
+      } catch (ignore) {}
+      if (latest && typeof latest === 'object') {
+        const mergedCats = (Array.isArray(nextStore.categories) && nextStore.categories.length >= (Array.isArray(latest.categories) ? latest.categories.length : 0))
+          ? nextStore.categories
+          : latest.categories;
+        const mergedStamps = (Array.isArray(latest.stamps) && latest.stamps.length > 0 && (!Array.isArray(nextStore.stamps) || nextStore.stamps.length <= latest.stamps.length))
+          ? latest.stamps
+          : (nextStore.stamps || latest.stamps || []);
+        storeToWrite = Object.assign({}, latest, nextStore, {
+          metadata: latest.metadata || nextStore.metadata,
+          shifts: mergeRecordByUpdatedAt(latest.shifts, nextStore.shifts),
+          events: mergeRecordByUpdatedAt(latest.events, nextStore.events),
+          daySupports: Object.assign({}, latest.daySupports || {}, nextStore.daySupports || {}),
+          stamps: mergedStamps,
+          categories: mergedCats,
+          updatedAt: new Date().toISOString()
+        });
+      }
+    }
+    paircalStoreCache = storeToWrite;
     paircalStoreCacheAt = Date.now();
-    await writeIdbKey('FutariCalDB', 'keyval', 'futarical_store_v1', nextStore);
+    await writeIdbKey('FutariCalDB', 'keyval', 'futarical_store_v1', storeToWrite);
     try {
-      const light = Object.assign({}, nextStore);
+      const light = Object.assign({}, storeToWrite);
       if (light.metadata && light.metadata.welcomeImageConfig) {
         light.metadata = Object.assign({}, light.metadata, {
           welcomeImageConfig: Object.assign({}, light.metadata.welcomeImageConfig, { dataUrl: '', photos: [] })
@@ -1549,7 +1592,7 @@
   // ホームから直接：個人タスク操作 ＆ ペアカレ買い物リスト操作
   // =========================================================
   async function ensurePaircalStore() {
-    let pStore = await loadPaircalStore();
+    let pStore = await loadPaircalStore(true);
     if (!pStore) {
       pStore = {
         version: 1,
@@ -1593,7 +1636,7 @@
   }
 
   async function handleHomeToggleTask(taskId, completed) {
-    const pStore = await loadPaircalStore();
+    const pStore = await loadPaircalStore(true);
     if (!pStore || !pStore.events || !pStore.events[taskId]) return;
     pStore.events[taskId].isCompleted = !!completed;
     pStore.events[taskId].googleTaskSynced = false;
@@ -1605,7 +1648,7 @@
   }
 
   async function handleHomeDeleteTask(taskId) {
-    const pStore = await loadPaircalStore();
+    const pStore = await loadPaircalStore(true);
     if (!pStore || !pStore.events || !pStore.events[taskId]) return;
     const title = String(pStore.events[taskId].title || 'このタスク').trim();
     const ok = await showHubConfirm(`タスク「${title}」を消しますか？`, '消す');
@@ -1688,7 +1731,7 @@
   }
 
   async function handleHomeToggleShopping(id, completed) {
-    const pStore = await loadPaircalStore();
+    const pStore = await loadPaircalStore(true);
     if (!pStore || !pStore.events || !pStore.events[id]) return;
     const targetKey = normalizeItemKey(pStore.events[id].title);
     const title = String(pStore.events[id].title || '').replace(/^[🛒🛍️]\s*/, '').trim();
@@ -1843,7 +1886,7 @@
   }
 
   async function handleHomeDeleteShopping(id) {
-    const pStore = await loadPaircalStore();
+    const pStore = await loadPaircalStore(true);
     if (!pStore || !pStore.events || !pStore.events[id]) return;
     const title = String(pStore.events[id].title || 'この項目').replace(/^[🛒🛍️]\s*/, '').trim();
     const ok = await showHubConfirm(`買い物リストから「${title}」を消しますか？`, '消す');
@@ -2082,6 +2125,16 @@
   }
 
   function closeAllOverlays() {
+    const confirmBg = document.getElementById('hubConfirmModal');
+    if (confirmBg && !confirmBg.hidden) {
+      confirmBg.hidden = true;
+      if (confirmResolveFn) {
+        const fn = confirmResolveFn;
+        confirmResolveFn = null;
+        try { fn(false); } catch (ignore) {}
+      }
+      return true;
+    }
     const ids = ['hubFlyerModal', 'hubManualModal', 'hubQuickSheet', 'hubSettingsModal'];
     for (const id of ids) {
       const el = document.getElementById(id);
@@ -2173,7 +2226,16 @@
       });
     } else if (msg.type === 'life-hub:remove-paircal-shopping' && msg.title) {
       handleHomeRemoveShoppingByTitle(msg.title);
+    } else if (msg.type === 'life-hub:update-passcode') {
+      const cur = loadHubConfig();
+      const next = Object.assign({}, cur, {
+        gasUrl: (msg.apiUrl && String(msg.apiUrl).trim()) || cur.gasUrl,
+        passcode: (msg.passcode && String(msg.passcode).trim()) || cur.passcode
+      });
+      syncConfigToAllProdApps(next);
+      refreshGasSummaryCards(next, true);
     } else if (msg.type === 'life-hub:paircal-updated') {
+      paircalStoreCacheAt = 0;
       refreshCalendarCard(true);
     } else if (msg.type === 'life-hub:kakeibo-updated') {
       refreshBudgetCard();
@@ -2910,7 +2972,7 @@
           setTimeout(() => {
             frameReady[key] = true;
             flushPendingMessages(key);
-          }, 220);
+          }, 50);
         });
       }
     });
@@ -2944,7 +3006,7 @@
             updateGreeting(initCfg);
             maybeShowWelcomeSplash(false);
             refreshHomeDashboard(true, true);
-            setTimeout(warmStartPaircalInBackground, 400);
+            setTimeout(warmStartPaircalInBackground, 150);
             showToast(`🐾 ${chosen === 'saya' ? 'さや' : 'ゆうと'}として「あしあと」を開始しました！`);
           });
         });
@@ -2958,7 +3020,7 @@
       setTimeout(() => {
         warmStartPaircalInBackground();
         void repairExistingFlyerAndShoppingDataOnce();
-      }, 450);
+      }, 150);
     }
 
     // ボトムナビ（中央ボタン以外）
@@ -3380,6 +3442,38 @@
       showToast(`💰 ${targetOwner === 'saya' ? 'さや' : 'ゆうと'}の月間予算を ¥${val.toLocaleString()} に更新しました`);
     });
 
+    // 🔑 GAS接続＆パスワード確認テスト（その場で一致確認できる）
+    const testGasPassBtn = document.getElementById('hubTestGasPassBtn');
+    const passTestStatusEl = document.getElementById('hubPassTestStatus');
+    if (testGasPassBtn && passTestStatusEl) {
+      testGasPassBtn.addEventListener('click', async () => {
+        const gasUrl = (document.getElementById('hubGasUrlInput')?.value || '').trim() || DEFAULT_PROD_GAS_URL;
+        const pass = (document.getElementById('hubPasscodeInput')?.value || '').trim() || DEFAULT_PROD_PASS;
+        testGasPassBtn.disabled = true;
+        passTestStatusEl.hidden = false;
+        passTestStatusEl.style.color = '#475569';
+        passTestStatusEl.textContent = '⏳ GASへ接続確認中...';
+        try {
+          const qs = new URLSearchParams({ action: 'inventory', passcode: pass });
+          const res = await fetch(gasUrl + '?' + qs.toString(), { method: 'GET' });
+          const data = await res.json();
+          if (data && data.status === 'ok') {
+            const cnt = Array.isArray(data.inventory) ? data.inventory.length : 0;
+            passTestStatusEl.style.color = '#047857';
+            passTestStatusEl.textContent = `✅ 接続＆パスワード一致OK！（冷蔵庫マスタ ${cnt}件）下の「保存」を押して反映してください`;
+          } else {
+            passTestStatusEl.style.color = '#DC2626';
+            passTestStatusEl.textContent = `❌ 不一致：${(data && data.message) || 'パスワードが違います'}（GASのスクリプトプロパティ「APP_PASSCODE」の値と揃えてください）`;
+          }
+        } catch (err) {
+          passTestStatusEl.style.color = '#DC2626';
+          passTestStatusEl.textContent = '❌ 通信エラー：GAS URLまたはネット接続を確認してください';
+        } finally {
+          testGasPassBtn.disabled = false;
+        }
+      });
+    }
+
     // 共通・起動時設定（この端末＆利用者ごとに完全個別保存）
     document.getElementById('hubSaveSettingsBtn').addEventListener('click', async () => {
       const prev = loadHubConfig();
@@ -3515,7 +3609,7 @@
           const payload = {
             format: 'ashiato_full_backup_v1',
             appName: 'あしあと',
-            version: 'v8.0.2',
+            version: 'v8.0.20',
             exportedAt: new Date().toISOString(),
             owner: who,
             hubConfig: cur,
@@ -3581,7 +3675,7 @@
               restoredParts.push('予算設定');
             }
             if (parsed.paircalStore && typeof parsed.paircalStore === 'object') {
-              await savePaircalStore(parsed.paircalStore);
+              await savePaircalStore(parsed.paircalStore, { replaceAll: true });
               restoredParts.push('ペアカレ');
             }
             if (parsed.paircalMetaLs && typeof parsed.paircalMetaLs === 'object') {
@@ -3610,7 +3704,7 @@
           }
           // パターン3：旧単独 ペアカレ（FutariCal）バックアップJSON
           else if (parsed.events && (parsed.shifts || parsed.stamps || parsed.version)) {
-            await savePaircalStore(parsed);
+            await savePaircalStore(parsed, { replaceAll: true });
             restoredParts.push('ペアカレ');
           } else {
             showToast('⚠️ 対応していないバックアップ形式です');
@@ -3673,17 +3767,17 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.0.10',
+        url: './gas/ashiato_main_gas.gs?v=8.0.20',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.0.10',
+        url: './gas/paircal_sync_gas.gs?v=8.0.20',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.0.10',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.0.20',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       }
