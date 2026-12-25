@@ -60,18 +60,23 @@
     .hub-pc-pill-btn {
       display: inline-flex;
       align-items: center;
-      gap: 4px;
+      gap: 3px;
       height: 30px;
-      padding: 0 10px;
+      padding: 0 8px;
       border-radius: 999px;
       border: 1px solid #C7D2FE;
       background: #EEF2FF;
       color: #3730A3;
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 800;
       cursor: pointer;
       white-space: nowrap;
       transition: transform 0.12s ease, background 0.15s ease;
+    }
+    .hub-pc-pill-btn.hub-pc-task-btn {
+      border-color: #A7F3D0;
+      background: #ECFDF5;
+      color: #047857;
     }
     .hub-pc-pill-btn:active {
       transform: scale(0.94);
@@ -306,6 +311,17 @@
           }
         });
 
+        // ✅ タスクカレンダー直通ボタン（ペアカレ上部から1タップでアクセス）
+        const taskQuickBtn = document.createElement('button');
+        taskQuickBtn.type = 'button';
+        taskQuickBtn.id = 'hubPcTaskBtn';
+        taskQuickBtn.className = 'hub-pc-pill-btn hub-pc-task-btn';
+        taskQuickBtn.title = 'タスク専用カレンダーを開く';
+        taskQuickBtn.innerHTML = '<span>✅</span><span>タスク</span>';
+        taskQuickBtn.addEventListener('click', () => {
+          window.postMessage({ type: 'hub:paircal-action', action: 'open-tasks' }, '*');
+        });
+
         // 検索ボタン
         const searchBtn = document.createElement('button');
         searchBtn.type = 'button';
@@ -350,6 +366,7 @@
         });
 
         bar.appendChild(shiftBtn);
+        bar.appendChild(taskQuickBtn);
         bar.appendChild(searchBtn);
         bar.appendChild(viewBtn);
         bar.appendChild(moreBtn);
@@ -401,6 +418,8 @@
     } else if (action === 'open-tasks') {
       const btn = dockBtns[2] || findBtnByTitleIncludes('タスク専用カレンダー');
       if (btn) btn.click();
+    } else if (action === 'reload-store' || action === 'sync-now') {
+      // App.tsx 側の高速リスナーが直接処理するため何もしない
     } else if (action === 'open-shopping') {
       const btn = dockBtns[3];
       if (btn) btn.click();
@@ -450,12 +469,12 @@
       readySent = true;
       window.parent.postMessage({ type: 'life-hub:paircal-ready' }, '*');
     }
-    // ユーザー操作後にホームの予定・タスクを再描画
+    // ユーザー操作後にホームの予定・タスクを再描画（250ms高速反映）
     document.addEventListener('click', () => {
       clearTimeout(notifyTimer);
       notifyTimer = setTimeout(() => {
         window.parent.postMessage({ type: 'life-hub:paircal-updated' }, '*');
-      }, 600);
+      }, 250);
     }, true);
   }
 

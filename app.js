@@ -1000,21 +1000,21 @@
     }
   }
 
-  async function refreshCalendarCard() {
+  async function refreshCalendarCard(force = false) {
     const dateLabel = document.getElementById('dashTodayDateLabel');
     const shiftsEl = document.getElementById('dashTodayShifts');
     if (dateLabel) dateLabel.textContent = formatJapaneseToday();
 
     const cfg = loadHubConfig();
     const myPid = getActivePartnerId(cfg);
-    const pStore = await loadPaircalStore();
+    const pStore = await loadPaircalStore(force);
     const td = extractTodayScheduleData(pStore, myPid);
 
     renderHomeTasksUI(td);
     renderShoppingUI(td);
 
     if (!pStore) {
-      if (shiftsEl) shiftsEl.innerHTML = '<span class="dash-muted">設定（⚙️）から本番データをコピーすると今日の予定が表示されます</span>';
+      if (shiftsEl) shiftsEl.innerHTML = '<span class="dash-muted">カレンダーを読み込み中です...</span>';
       return;
     }
 
@@ -1465,7 +1465,7 @@
   async function refreshHomeDashboard(withNetwork = true, forceNetwork = false) {
     const cfg = loadHubConfig();
     updateGreeting(cfg);
-    await Promise.all([refreshCalendarCard(), refreshBudgetCard()]);
+    await Promise.all([refreshCalendarCard(forceNetwork), refreshBudgetCard()]);
     if (withNetwork) {
       refreshGasSummaryCards(cfg, forceNetwork);
     }
@@ -1513,8 +1513,8 @@
       updatedAt: nowIso
     };
     await savePaircalStore(pStore);
-    await refreshCalendarCard();
-    scheduleReloadFrame('paircal');
+    await refreshCalendarCard(false);
+    notifyPaircalStoreChanged(true);
     showToast(`✅ 自分のタスク「${clean}」を追加しました`);
   }
 
@@ -1524,8 +1524,8 @@
     pStore.events[taskId].isCompleted = !!completed;
     pStore.events[taskId].updatedAt = new Date().toISOString();
     await savePaircalStore(pStore);
-    await refreshCalendarCard();
-    scheduleReloadFrame('paircal');
+    await refreshCalendarCard(false);
+    notifyPaircalStoreChanged(true);
   }
 
   async function handleHomeDeleteTask(taskId) {
@@ -1533,8 +1533,8 @@
     if (!pStore || !pStore.events || !pStore.events[taskId]) return;
     pStore.events[taskId].deletedAt = new Date().toISOString();
     await savePaircalStore(pStore);
-    await refreshCalendarCard();
-    scheduleReloadFrame('paircal');
+    await refreshCalendarCard(false);
+    notifyPaircalStoreChanged(true);
     showToast('タスクを削除しました');
   }
 
@@ -1574,8 +1574,8 @@
       updatedAt: nowIso
     };
     await savePaircalStore(pStore);
-    await refreshCalendarCard();
-    scheduleReloadFrame('paircal');
+    await refreshCalendarCard(false);
+    notifyPaircalStoreChanged(true);
     if (!opts.skipGas) void syncAddedShoppingItemToGas(clean);
     if (!opts.silent) showToast(`🛒 「${clean}」を共有買い物リストに追加しました`);
   }
@@ -1598,8 +1598,8 @@
       });
     }
     await savePaircalStore(pStore);
-    await refreshCalendarCard();
-    scheduleReloadFrame('paircal');
+    await refreshCalendarCard(false);
+    notifyPaircalStoreChanged(true);
     showToast(completed ? `✓ 「${title}」を購入済みにしました` : `「${title}」を未購入に戻しました`);
     if (completed && title) {
       void syncCompletedShoppingItemToFridge(title, pStore.events[id].googleTaskId || '', pStore.events[id].googleTaskListId || '');
@@ -1611,8 +1611,8 @@
     if (!pStore || !pStore.events || !pStore.events[id]) return;
     pStore.events[id].deletedAt = new Date().toISOString();
     await savePaircalStore(pStore);
-    await refreshCalendarCard();
-    scheduleReloadFrame('paircal');
+    await refreshCalendarCard(false);
+    notifyPaircalStoreChanged(true);
     showToast('買い物アイテムを削除しました');
   }
 
@@ -1757,7 +1757,9 @@
 
     if (tabKey === 'home') {
       if (opts.homeSub) switchHomeSubTab(opts.homeSub);
-      refreshHomeDashboard(true, false);
+      refreshCalendarCard(true);
+      refreshBudgetCard();
+      refreshGasSummaryCards(loadHubConfig(), false);
     }
   }
 
@@ -1774,6 +1776,19 @@
         }
       }
     }
+  }
+
+  // ペアカレを裏で起動し、iframe丸ごとリロードせず5msでインメモリ反映＋Google/Gist即時同期
+  function warmStartPaircalInBackground() {
+    const fr = document.getElementById('frame-paircal');
+    if (fr && !fr.getAttribute('src') && fr.dataset.src) {
+      fr.setAttribute('src', buildFrameUrl('paircal', fr.dataset.src));
+    }
+  }
+
+  function notifyPaircalStoreChanged(tasksOnly = false) {
+    warmStartPaircalInBackground();
+    sendToFrame('paircal', { type: 'hub:paircal-action', action: 'reload-store', tasksOnly }, false);
   }
 
   // 速-4：ホームでの連続操作時に裏のiframe再読込を600msまとめて1回だけ実行
@@ -1816,7 +1831,7 @@
 
     if (changed) {
       await savePaircalStore(pStore);
-      scheduleReloadFrame('paircal', 200);
+      notifyPaircalStoreChanged(true);
     }
   }
 
@@ -1904,7 +1919,7 @@
     } else if (msg.type === 'life-hub:add-paircal-shopping' && msg.title) {
       handleHomeAddShopping(msg.title, { silent: true, silentDup: true });
     } else if (msg.type === 'life-hub:paircal-updated') {
-      refreshCalendarCard();
+      refreshCalendarCard(true);
     } else if (msg.type === 'life-hub:kakeibo-updated') {
       refreshBudgetCard();
     } else if (msg.type === 'life-hub:recipe-updated') {
@@ -2393,8 +2408,8 @@
     }
 
     document.getElementById('hubFlyerModal').hidden = true;
-    await refreshCalendarCard();
-    reloadFrame('paircal');
+    await refreshCalendarCard(false);
+    notifyPaircalStoreChanged(false);
     showToast(`✅ 「${targetCat.label}」へ ${createdCount} 件登録しました！${alsoShopping ? '（買い物リストにも追加）' : ''}`);
   }
 
@@ -2447,6 +2462,7 @@
       updateCenterFab('home');
       maybeShowWelcomeSplash(false);
       refreshHomeDashboard(true, true);
+      setTimeout(warmStartPaircalInBackground, 400);
     }
 
     // ボトムナビ（中央ボタン以外）
@@ -2623,8 +2639,10 @@
     if (homeShopSyncBtn) {
       homeShopSyncBtn.addEventListener('click', async () => {
         paircalStoreCacheAt = 0;
+        warmStartPaircalInBackground();
+        sendToFrame('paircal', { type: 'hub:paircal-action', action: 'sync-now' }, false);
         await refreshHomeDashboard(true, true);
-        showToast('🛒 買い物リストを最新化しました');
+        showToast('🛒 買い物リスト＆Google同期を開始しました');
       });
     }
 
@@ -2661,8 +2679,10 @@
     if (refreshDashBtn) {
       refreshDashBtn.addEventListener('click', async () => {
         paircalStoreCacheAt = 0;
+        warmStartPaircalInBackground();
+        sendToFrame('paircal', { type: 'hub:paircal-action', action: 'sync-now' }, false);
         await refreshHomeDashboard(true, true);
-        showToast('ホームを最新化しました');
+        showToast('🔄 カレンダー・タスク・在庫を最新化しました');
       });
     }
 
