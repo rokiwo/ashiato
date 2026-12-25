@@ -10,7 +10,7 @@ const SRC_RECEIPT = path.join(userHome, '.gemini', 'antigravity', 'scratch', 're
 const SRC_KAKEIBO = path.join(userHome, 'OneDrive', 'デスクトップ', 'kakeiflow');
 const SRC_PAIRCAL = path.join(userHome, 'OneDrive', 'デスクトップ', 'futari-calendar');
 
-const PROD_APP_VERSION = 'v8.0.8';
+const PROD_APP_VERSION = 'v8.0.9';
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -64,6 +64,18 @@ html.is-ios input:not([type="checkbox"]):not([type="radio"]),
 html.is-ios select,
 html.is-ios textarea {
   font-size: 16px !important;
+}
+html.is-ios .kf-header.kf-header-hub {
+  padding: 6px 12px 6px;
+  gap: 5px;
+}
+html.is-ios .kf-shell.kf-hub-embed .kf-main {
+  padding-top: 86px;
+  padding-left: 12px;
+  padding-right: 12px;
+}
+html.is-ios .kf-shell.kf-hub-embed.kf-hub-input .kf-main {
+  padding-top: 50px;
 }
 .kf-shell.kf-hub-embed {
   max-width: 100%;

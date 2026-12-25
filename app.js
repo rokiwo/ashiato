@@ -446,6 +446,22 @@
     // ペアカレのアクティブパートナーも利用者に同期
     safeSetLs('futarical_active_partner_v1', getActivePartnerId(cfg));
 
+    // アプリ全体のパスワード1本化：あしあと共通パスコードがあればペアカレ側の別合言葉入力を不要化
+    if (!localStorage.getItem('futarical_shared_keyword_v1')) {
+      safeSetLs('futarical_shared_keyword_v1', 'ゆうとさや');
+    }
+    try { localStorage.removeItem('futarical_pass_hash_v1'); } catch (ignore) {}
+    try {
+      const rawPcSync = localStorage.getItem('futarical_sync_config_v1');
+      if (rawPcSync) {
+        const sc = JSON.parse(rawPcSync);
+        if (sc && sc.enabled === false) {
+          sc.enabled = true;
+          safeSetLs('futarical_sync_config_v1', JSON.stringify(sc));
+        }
+      }
+    } catch (ignore) {}
+
     const kSettings = loadKakeiSettingsObj(cfg.owner);
     kSettings.receiptHubGasUrl = cfg.gasUrl;
     kSettings.receiptHubPasscode = cfg.passcode;
@@ -2500,17 +2516,27 @@
       updateCenterFab('home');
       const onboardModal = document.getElementById('hubOnboardingModal');
       if (onboardModal) {
+        const onboardPassEl = document.getElementById('hubOnboardPassInput');
+        if (onboardPassEl) {
+          onboardPassEl.value = cfg.passcode && cfg.passcode !== DEFAULT_PROD_PASS ? cfg.passcode : '';
+        }
         onboardModal.hidden = false;
         onboardModal.querySelectorAll('[data-onboard-owner]').forEach((btn) => {
           btn.addEventListener('click', async () => {
             const chosen = btn.dataset.onboardOwner === 'saya' ? 'saya' : 'yuto';
-            const initCfg = Object.assign({}, loadHubConfig(), { owner: chosen });
+            const enteredPass = onboardPassEl ? onboardPassEl.value.trim() : '';
+            const baseCfg = loadHubConfig();
+            const initCfg = Object.assign({}, baseCfg, {
+              owner: chosen,
+              passcode: enteredPass || baseCfg.passcode
+            });
             await migrateLegacyProdKakeiboForOwner(chosen, false);
             syncConfigToAllProdApps(initCfg);
             onboardModal.hidden = true;
             updateGreeting(initCfg);
             maybeShowWelcomeSplash(false);
             refreshHomeDashboard(true, true);
+            setTimeout(warmStartPaircalInBackground, 400);
             showToast(`🐾 ${chosen === 'saya' ? 'さや' : 'ゆうと'}として「あしあと」を開始しました！`);
           });
         });

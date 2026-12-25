@@ -2,6 +2,14 @@
   'use strict';
   if (window.self === window.top) return;
 
+  // アプリ全体のパスワード1本化：あしあと経由時はペアカレの別合言葉モーダルを出さず自動認証
+  try {
+    if (!localStorage.getItem('futarical_shared_keyword_v1')) {
+      localStorage.setItem('futarical_shared_keyword_v1', 'ゆうとさや');
+    }
+    localStorage.removeItem('futarical_pass_hash_v1');
+  } catch (ignore) {}
+
   // 親ハブから指定された端末モード（auto / ios / android）を反映
   (function applyEmbedOsClass() {
     try {
@@ -39,22 +47,54 @@
       overflow: hidden !important;
     }
 
-    /* 2. 余白の最適化（きわきわ感の解消＆6週目フル表示＆シフト展開時のFAB干渉防止） */
+    /* 2. 余白の最適化（親シェルが上部セーフエリア確保済みなのでiframe内の二重余白を除去・iPhone縦最適化） */
     header.pc-header-glass {
-      padding-top: 8px !important;
+      padding-top: 3px !important;
       padding-left: 6px !important;
       padding-right: 6px !important;
+    }
+    header.pc-header-glass > div {
+      padding-top: 2px !important;
+      padding-bottom: 4px !important;
+      padding-left: 4px !important;
+      padding-right: 4px !important;
     }
     main > div {
-      padding-left: 6px !important;
-      padding-right: 6px !important;
-      padding-top: 6px !important;
+      padding-left: 5px !important;
+      padding-right: 5px !important;
+      padding-top: 4px !important;
     }
     main .pb-20 {
-      padding-bottom: 26px !important;
+      padding-bottom: 18px !important;
     }
     div.fixed.bottom-0.z-40.pc-dock-pill {
-      padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px)) !important;
+      padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+
+    /* iPhone・コンパクト縦画面：6週分カレンダーが1画面に綺麗に収まるよう縦幅を最適化 */
+    html.is-ios header.pc-header-glass {
+      padding-top: 2px !important;
+    }
+    html.is-ios header.pc-header-glass > div {
+      padding-top: 1px !important;
+      padding-bottom: 3px !important;
+    }
+    html.is-ios main > div {
+      padding-top: 2px !important;
+    }
+    html.is-ios main .pb-20 {
+      padding-bottom: 8px !important;
+    }
+    html.is-ios main [class*="min-h-[82px]"] {
+      min-height: 58px !important;
+    }
+    html.is-ios main [class*="min-h-[105px]"] {
+      min-height: 74px !important;
+    }
+    @media (max-height: 730px) {
+      main [class*="min-h-[82px]"] {
+        min-height: 58px !important;
+      }
     }
 
     /* 3. 非表示化した単独アプリ系ボタン・2段目・凡例行 */
@@ -71,41 +111,63 @@
       display: none !important;
     }
 
-    /* 4. ヘッダー右側の統合コンパクトツールバー（狭いスマホでも絶対に横はみ出しさせない） */
+    /* 4. ヘッダー1段目右の3アイコン（🔍・☰・⋯）＋2段目のスリム3ボタンバー（絶対に右端はみ出しさせない） */
     header.pc-header-glass > div > div:first-child {
       min-width: 0 !important;
       gap: 4px !important;
+      width: 100%;
     }
-    #hubPcToolbar {
+    #hubPcTopIcons {
       display: inline-flex;
       align-items: center;
       gap: 4px;
       flex-shrink: 0;
-      max-width: 100%;
+    }
+    #hubPcQuickStrip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 5px;
+      width: 100%;
+      margin-top: 4px !important;
+    }
+    html.is-ios #hubPcQuickStrip {
+      margin-top: 3px !important;
+      gap: 4px;
     }
     .hub-pc-pill-btn {
       display: inline-flex;
       align-items: center;
-      gap: 2px;
-      height: 28px;
-      padding: 0 7px;
+      justify-content: center;
+      gap: 3px;
+      height: 26px;
+      width: 100%;
+      padding: 0 6px;
       border-radius: 999px;
       border: 1px solid #C7D2FE;
       background: #EEF2FF;
       color: #3730A3;
-      font-size: 10.5px;
+      font-size: 11px;
       font-weight: 800;
       cursor: pointer;
       white-space: nowrap;
       transition: transform 0.12s ease, background 0.15s ease;
+    }
+    html.is-ios .hub-pc-pill-btn {
+      height: 24px;
+      font-size: 10.5px;
     }
     .hub-pc-pill-btn.hub-pc-task-btn {
       border-color: #A7F3D0;
       background: #ECFDF5;
       color: #047857;
     }
+    .hub-pc-pill-btn.hub-pc-shop-btn {
+      border-color: #FED7AA;
+      background: #FFF7ED;
+      color: #C2410C;
+    }
     .hub-pc-pill-btn:active {
-      transform: scale(0.94);
+      transform: scale(0.95);
     }
     .hub-pc-pill-btn.active {
       background: #4F46E5;
@@ -127,22 +189,16 @@
       flex-shrink: 0;
       box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
     }
-    @media (max-width: 365px) {
-      .hub-pc-pill-btn {
-        padding: 0 6px;
-        font-size: 10px;
-      }
-      .hub-pc-ico-btn {
-        width: 26px;
-        height: 26px;
-      }
+    html.is-ios .hub-pc-ico-btn {
+      width: 26px;
+      height: 26px;
     }
     .hub-pc-ico-btn:active {
       transform: scale(0.92);
     }
     .hub-pc-ico-btn svg {
-      width: 16px;
-      height: 16px;
+      width: 15px;
+      height: 15px;
     }
 
     /* 5. ⋯ 補助メニューポップオーバー（#root外に配置） */
@@ -322,42 +378,15 @@
     // Row 1 右側の単独アプリ系ボタンを非表示化（クリックAPI用にDOMは残す）
     if (row1 && row1.children.length >= 2) {
       const rightGroup = row1.children[1];
-      if (rightGroup && rightGroup.id !== 'hubPcToolbar') {
+      if (rightGroup && rightGroup.id !== 'hubPcTopIcons') {
         rightGroup.setAttribute('data-hub-hide', '1');
       }
 
-      // 統合コンパクトツールバーを注入
-      let bar = document.getElementById('hubPcToolbar');
-      if (!bar) {
-        bar = document.createElement('div');
-        bar.id = 'hubPcToolbar';
-
-        // シフトボタン
-        const shiftBtn = document.createElement('button');
-        shiftBtn.type = 'button';
-        shiftBtn.id = 'hubPcShiftBtn';
-        shiftBtn.className = 'hub-pc-pill-btn';
-        shiftBtn.innerHTML = '<span>🗓️</span><span>シフト</span>';
-        shiftBtn.addEventListener('click', () => {
-          const nativeShift = findBtnByTitleIncludes('シフトスタンプ') || findDockButtons()[0];
-          if (nativeShift) nativeShift.click();
-          else {
-            // シフトパネルが開いている場合は閉じるボタンを探す
-            const closeShift = document.querySelector('.z-40.pc-dock-pill button[title*="閉じ"], .z-40.pc-dock-pill button');
-            if (closeShift) closeShift.click();
-          }
-        });
-
-        // ✅ タスクカレンダー直通ボタン（ペアカレ上部から1タップでアクセス）
-        const taskQuickBtn = document.createElement('button');
-        taskQuickBtn.type = 'button';
-        taskQuickBtn.id = 'hubPcTaskBtn';
-        taskQuickBtn.className = 'hub-pc-pill-btn hub-pc-task-btn';
-        taskQuickBtn.title = 'タスク専用カレンダーを開く';
-        taskQuickBtn.innerHTML = '<span>✅</span><span>タスク</span>';
-        taskQuickBtn.addEventListener('click', () => {
-          window.postMessage({ type: 'hub:paircal-action', action: 'open-tasks' }, '*');
-        });
+      // 1段目右側：3つのコンパクトアイコン（🔍・☰・⋯）のみ配置 → 絶対に右端がはみ出ない
+      let topIcons = document.getElementById('hubPcTopIcons');
+      if (!topIcons) {
+        topIcons = document.createElement('div');
+        topIcons.id = 'hubPcTopIcons';
 
         // 検索ボタン
         const searchBtn = document.createElement('button');
@@ -402,18 +431,65 @@
           else openMoreMenu();
         });
 
-        bar.appendChild(shiftBtn);
-        bar.appendChild(taskQuickBtn);
-        bar.appendChild(searchBtn);
-        bar.appendChild(viewBtn);
-        bar.appendChild(moreBtn);
-        row1.appendChild(bar);
+        topIcons.appendChild(searchBtn);
+        topIcons.appendChild(viewBtn);
+        topIcons.appendChild(moreBtn);
+        row1.appendChild(topIcons);
+      }
+
+      // 2段目スリムバー：🗓️シフト・✅タスク・🛒買い物を均等3列で配置（iPhone/Android両方で押しやすく見切れゼロ）
+      let quickStrip = document.getElementById('hubPcQuickStrip');
+      if (!quickStrip) {
+        quickStrip = document.createElement('div');
+        quickStrip.id = 'hubPcQuickStrip';
+
+        const shiftBtn = document.createElement('button');
+        shiftBtn.type = 'button';
+        shiftBtn.id = 'hubPcShiftBtn';
+        shiftBtn.className = 'hub-pc-pill-btn';
+        shiftBtn.innerHTML = '<span>🗓️</span><span>シフト</span>';
+        shiftBtn.addEventListener('click', () => {
+          const nativeShift = findBtnByTitleIncludes('シフトスタンプ') || findDockButtons()[0];
+          if (nativeShift) nativeShift.click();
+          else {
+            const closeShift = document.querySelector('.z-40.pc-dock-pill button[title*="閉じ"], .z-40.pc-dock-pill button');
+            if (closeShift) closeShift.click();
+          }
+        });
+
+        const taskQuickBtn = document.createElement('button');
+        taskQuickBtn.type = 'button';
+        taskQuickBtn.id = 'hubPcTaskBtn';
+        taskQuickBtn.className = 'hub-pc-pill-btn hub-pc-task-btn';
+        taskQuickBtn.title = 'タスク専用カレンダーを開く';
+        taskQuickBtn.innerHTML = '<span>✅</span><span>タスク</span>';
+        taskQuickBtn.addEventListener('click', () => {
+          window.postMessage({ type: 'hub:paircal-action', action: 'open-tasks' }, '*');
+        });
+
+        const shopQuickBtn = document.createElement('button');
+        shopQuickBtn.type = 'button';
+        shopQuickBtn.id = 'hubPcShopBtn';
+        shopQuickBtn.className = 'hub-pc-pill-btn hub-pc-shop-btn';
+        shopQuickBtn.title = '買い物リストを開く';
+        shopQuickBtn.innerHTML = '<span>🛒</span><span>買い物</span>';
+        shopQuickBtn.addEventListener('click', () => {
+          const shopDock = findDockButtons()[3];
+          if (shopDock) shopDock.click();
+          else window.parent.postMessage({ type: 'life-hub:open-home', homeSub: 'shopping' }, '*');
+        });
+
+        quickStrip.appendChild(shiftBtn);
+        quickStrip.appendChild(taskQuickBtn);
+        quickStrip.appendChild(shopQuickBtn);
+        row1.insertAdjacentElement('afterend', quickStrip);
       }
     }
 
     // Row 2（残業・休一致・💌予定・検索の行）を折りたたむ（ポップオーバー自体は表示可能に維持）
-    if (row2 && row2.classList.contains('relative')) {
-      row2.setAttribute('data-hub-collapse-row', '1');
+    const nativeRow2 = Array.from(inner.children).find((el) => el !== row1 && el.id !== 'hubPcQuickStrip' && el.classList && el.classList.contains('relative'));
+    if (nativeRow2) {
+      nativeRow2.setAttribute('data-hub-collapse-row', '1');
     }
 
     // Main内の「左:ゆうと 右:さや | マス目 リスト」凡例行を非表示化
