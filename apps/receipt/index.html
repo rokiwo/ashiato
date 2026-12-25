@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#FFFFFF" />
+  <title>レシート読取（統合版）</title>
+  <link rel="stylesheet" href="./styles.css?v=7.5.0" />
+  <link rel="stylesheet" href="./hub-theme.css?v=7.5.0" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="backToHomeBtn" class="icon-btn" type="button" hidden aria-label="一覧へ戻る">←</button>
+      <div>
+        <h1 class="app-title">🧾 レシート読取</h1>
+        <div id="syncStatusText" class="app-sub">家計簿・冷蔵庫・タスクを一括反映</div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <button id="refreshBtn" class="icon-btn" type="button" title="最新化" aria-label="最新化">🔄</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- アップロード＆確認待ち一覧 -->
+    <section id="homeView">
+      <div id="pendingAlertCard" class="card alert-card" hidden>
+        <div class="alert-card-head">
+          <div>
+            <div class="alert-badge">確認待ちあり</div>
+            <h2 id="pendingAlertTitle" class="card-title">未確認のレシートがあります</h2>
+            <p class="card-desc">確定すると家計簿・冷蔵庫・買い物リストへ一括反映されます</p>
+          </div>
+          <button id="openLatestPendingBtn" class="btn btn-primary btn-sm" type="button">確認する →</button>
+        </div>
+        <div id="pendingBatchList" class="batch-list"></div>
+      </div>
+
+      <div class="card upload-card">
+        <div class="upload-head">
+          <h2 class="card-title">📸 レシートをまとめて読み取る</h2>
+          <span class="pill">最大5枚・1回で解析</span>
+        </div>
+        <details class="other-tasks-details" style="margin:6px 0 12px;">
+          <summary>読み取り・一時保存の使い方を見る</summary>
+          <p class="card-desc" style="margin-top:6px;">
+            撮影または写真から最大5枚まとめて選べます。解析後、<strong>「今すぐ確認して反映」</strong>か<strong>「あとで確認（一時保存）」</strong>を選べます。一時保存したレシートはホーム画面の通知からいつでも続きを再開できます。
+          </p>
+        </details>
+
+        <input id="receiptFileInput" type="file" accept="image/*" multiple hidden />
+        <input id="receiptCameraInput" type="file" accept="image/*" capture="environment" hidden />
+
+        <div class="upload-actions">
+          <button id="pickPhotosBtn" class="btn btn-outline btn-lg" type="button">🖼️ 写真から選ぶ（複数OK）</button>
+          <button id="takePhotoBtn" class="btn btn-outline btn-lg" type="button">📷 カメラで撮る</button>
+        </div>
+
+        <div id="selectedPreviewWrap" class="preview-wrap" hidden>
+          <div class="preview-header">
+            <span id="selectedCountLabel" class="preview-count">0 / 5枚 選択中</span>
+            <button id="clearSelectedBtn" class="text-btn" type="button">すべてクリア</button>
+          </div>
+          <div id="previewGrid" class="preview-grid"></div>
+          <button id="analyzeBtn" class="btn btn-primary btn-block btn-lg" type="button">
+            🤖 AIでまとめて解析する
+          </button>
+        </div>
+      </div>
+
+      <div class="card info-card">
+        <div class="info-row">
+          <span>本日のAI利用枠</span>
+          <strong id="aiUsageBadge">確認中...</strong>
+        </div>
+        <div class="info-row">
+          <span>使用モデル</span>
+          <strong id="modelNameBadge">-</strong>
+        </div>
+        <div class="info-row">
+          <span>統合アプリ版</span>
+          <strong>v7.5.0</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- 確認・修正画面（1画面完結：家計簿＋冷蔵庫＋ToDo） -->
+    <section id="reviewView" hidden>
+      <div class="review-top-bar">
+        <div>
+          <div id="reviewBatchMeta" class="review-meta">確認待ちデータ</div>
+          <div class="review-hint">ここで確認して確定すると家計簿・冷蔵庫・タスクへすべて自動反映されます</div>
+        </div>
+        <div class="review-top-actions">
+          <button id="saveDraftBtn" class="btn btn-outline btn-sm" type="button">📥 あとで確認</button>
+          <button id="discardBatchBtn" class="btn btn-danger-ghost btn-sm" type="button">🗑️ 破棄</button>
+        </div>
+      </div>
+
+      <!-- 部分失敗・処理状態ステータス -->
+      <div id="stepStatusBanner" class="card step-status-card" hidden>
+        <div class="step-status-title">反映ステータス（失敗した項目だけ再実行できます）</div>
+        <div id="stepStatusList" class="step-status-list"></div>
+      </div>
+
+      <!-- レシートごとのカード（家計簿＋引き落とし先＋冷蔵庫在庫） -->
+      <div id="receiptCardsContainer" class="stack"></div>
+
+      <!-- Google ToDo（買い物リスト）一括完了候補 -->
+      <div class="card">
+        <div class="section-head">
+          <h3 class="section-title">🛒 完了にする買い物ToDo</h3>
+          <span id="todoCheckedCount" class="pill">0件選択</span>
+        </div>
+        <p class="card-desc">レシートから自動照合された項目にチェック済みです。不要なものは外せます。</p>
+        <div id="todoCandidatesList" class="todo-list"></div>
+        <details id="otherOpenTasksDetails" class="other-tasks-details">
+          <summary>その他の未完了買い物タスクも選ぶ</summary>
+          <div id="otherOpenTasksList" class="todo-list"></div>
+        </details>
+      </div>
+
+      <!-- 下部固定の確定バー -->
+      <div class="sticky-commit-bar">
+        <div class="commit-summary">
+          <div id="commitSummaryText">家計簿 0円 / 食材 0品 / ToDo 0件</div>
+        </div>
+        <button id="commitBatchBtn" class="btn btn-success btn-lg btn-block" type="button">
+          ✅ 確定して家計簿・冷蔵庫・タスクへ反映
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <!-- 解析直後の選択シート（今すぐ確認 / あとで確認） -->
+  <div id="postAnalyzeModal" class="modal-backdrop" hidden>
+    <div class="modal-sheet choice-sheet">
+      <div class="choice-badge">✨ AI解析が完了しました</div>
+      <h2 class="choice-title">内容の確認タイミングを選んでください</h2>
+      <div id="postAnalyzeSummary" class="choice-summary">レシート 1枚 / 合計 ¥0</div>
+      <div class="choice-actions">
+        <button id="choiceReviewNowBtn" class="btn btn-success btn-block btn-lg" type="button">
+          ✅ 今すぐ確認して自動反映する
+        </button>
+        <button id="choiceSaveLaterBtn" class="btn btn-outline btn-block btn-lg" type="button">
+          📥 あとで確認する（一時保存）
+        </button>
+      </div>
+      <p class="choice-note">
+        「あとで確認」を選ぶと一時保存され、ホーム画面の通知からいつでも続きを確認できます。
+      </p>
+    </div>
+  </div>
+
+  <!-- ローディングオーバーレイ -->
+  <div id="loadingOverlay" class="loading-overlay" hidden>
+    <div class="loading-box">
+      <div class="spinner"></div>
+      <div id="loadingText" class="loading-text">処理中...</div>
+    </div>
+  </div>
+
+  <!-- トースト -->
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="./app.js?v=7.5.0"></script>
+</body>
+</html>

@@ -1,0 +1,104 @@
+/* 案A（ふたりライフ統合版）デザイン調和オーバーライド */
+:root {
+  --bg: #F8FAFC;
+  --surface: #FFFFFF;
+  --text: #0F172A;
+  --muted: #64748B;
+  --border: #E2E8F0;
+  --primary: #059669;
+  --primary-dark: #047857;
+  --success: #059669;
+  --success-dark: #047857;
+  --radius: 18px;
+}
+
+body {
+  background: var(--bg);
+  padding-bottom: 96px;
+}
+
+.topbar {
+  background: rgba(255, 255, 255, 0.96);
+  border-bottom: 1px solid #EEF2F6;
+}
+
+.pill {
+  background: #ECFDF5;
+  color: #047857;
+}
+
+.alert-card {
+  background: linear-gradient(135deg, #FFF7ED 0%, #FFFFFF 100%);
+  border: 1.5px solid #FDBA74;
+}
+
+.alert-badge {
+  background: #F97316;
+}
+
+.batch-item {
+  border-color: #FED7AA;
+}
+
+.card {
+  border-color: #EEF2F6;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+}
+
+/* 解析完了後の「今すぐ / あとで」選択モーダル */
+.choice-sheet {
+  text-align: center;
+  padding: 22px 18px 20px;
+}
+
+.choice-badge {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #ECFDF5;
+  color: #047857;
+  font-size: 12px;
+  font-weight: 900;
+  margin-bottom: 8px;
+}
+
+.choice-title {
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 900;
+  color: #0F172A;
+}
+
+.choice-summary {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #334155;
+  margin-bottom: 14px;
+  line-height: 1.5;
+}
+
+.choice-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.choice-note {
+  margin: 12px 0 0;
+  font-size: 11px;
+  color: #64748B;
+  line-height: 1.5;
+}
+
+/* iPhone (iOS Safari / PWA) 自動ズーム防止 */
+@supports (-webkit-touch-callout: none) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}

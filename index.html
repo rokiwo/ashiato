@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="emerald">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#FFFFFF" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="あしあと" />
+  <link rel="manifest" href="./manifest.json?v=8.0.0" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=8.0.0" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=8.0.0" />
+  <link rel="icon" type="image/png" sizes="64x64" href="./favicon-64.png?v=8.0.0" />
+  <title>あしあと</title>
+  <link rel="stylesheet" href="./styles.css?v=8.0.0" />
+</head>
+<body>
+  <!-- アプリ起動時スプラッシュ（写真＋コメント＋今日の予定・シフト表示） -->
+  <div id="hubSplash" class="hub-splash" hidden>
+    <img id="hubSplashImg" class="hub-splash-img" alt="" hidden />
+    <div class="hub-splash-scrim"></div>
+    <div class="hub-splash-content">
+      <div class="hub-splash-top">
+        <div id="hubSplashDate" class="hub-splash-date"></div>
+        <div id="hubSplashMsg" class="hub-splash-msg">今日も一日お疲れ様💕</div>
+      </div>
+      <!-- 起動時の今日の予定・シフトサマリーカード -->
+      <div id="hubSplashTodayBox" class="hub-splash-today" hidden>
+        <div class="hub-splash-today-head">
+          <span>📅 今日の予定・シフト</span>
+          <span id="hubSplashBadge" class="hub-splash-badge" hidden></span>
+        </div>
+        <div id="hubSplashTodayList" class="hub-splash-today-list"></div>
+      </div>
+      <div class="hub-splash-hint">タップしてはじめる</div>
+    </div>
+  </div>
+
+  <!-- メインステージ（iPhoneセーフエリア下に配置・ホーム画面 ＋ 4アプリ全画面切替） -->
+  <main class="hub-stage">
+    <!-- ホーム画面（今日 ／ 自分のタスク ／ ペアカレ共有買い物リスト） -->
+    <section id="homeDashboard" class="home-dash active" aria-label="ホーム">
+      <!-- 固定ヘッダー（スクロールしても今日・タスク・買い物が常に上部に固定） -->
+      <div class="home-sticky-top">
+        <div class="home-sticky-inner">
+          <header class="home-header">
+            <div class="home-greeting-block">
+              <div id="homeGreeting" class="home-greeting">おはようございます</div>
+              <div id="homeUserName" class="home-username">ゆうと 👋</div>
+            </div>
+            <div class="home-header-actions">
+              <span class="ver-pill" title="あしあと">v8.0.0</span>
+              <button id="hubManualBtn" class="icon-circle-btn" type="button" title="使い方・説明書" aria-label="使い方・説明書">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              </button>
+              <button id="hubRefreshDashBtn" class="icon-circle-btn" type="button" title="最新化" aria-label="最新化">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+              </button>
+              <button id="hubSettingsBtn" class="icon-circle-btn" type="button" title="統合設定" aria-label="統合設定">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+            </div>
+          </header>
+
+          <!-- ホーム内サブ切替（今日 ／ タスク ／ 買い物） -->
+          <div class="home-seg" role="tablist" aria-label="ホーム表示切替">
+            <button type="button" class="home-seg-btn active" data-home-sub="today" role="tab" aria-selected="true">
+              <span>今日</span>
+            </button>
+            <button type="button" class="home-seg-btn" data-home-sub="tasks" role="tab" aria-selected="false">
+              <span>タスク</span>
+              <span id="homeTasksCountBadge" class="home-seg-badge" hidden>0</span>
+            </button>
+            <button type="button" class="home-seg-btn" data-home-sub="shopping" role="tab" aria-selected="false">
+              <span>買い物</span>
+              <span id="homeShopCountBadge" class="home-seg-badge" hidden>0</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="home-inner">
+        <!-- サブビュー1：今日（ダッシュボード） -->
+        <div id="homeSubToday" class="home-sub-panel active">
+          <!-- 1. 未確認レシート通知カード -->
+          <div id="dashReceiptCard" class="dash-card dash-card-alert" hidden>
+            <div class="dash-alert-left">
+              <span class="dash-alert-ico">🧾</span>
+              <div class="dash-alert-text">
+                <div class="dash-alert-title">未確認レシート</div>
+                <div id="dashReceiptCountText" class="dash-alert-sub">1件あります</div>
+              </div>
+            </div>
+            <button id="dashOpenReceiptBtn" class="dash-alert-cta" type="button">確認する</button>
+          </div>
+
+          <!-- 2. 今日の予定・シフトカード -->
+          <div id="dashCalendarCard" class="dash-card">
+            <div class="dash-card-head">
+              <h2 class="dash-card-title">📅 今日の予定・シフト</h2>
+              <span id="dashTodayDateLabel" class="dash-card-meta"></span>
+            </div>
+            <div id="dashTodayShifts" class="dash-pill-stack">
+              <span class="dash-muted">読み込み中...</span>
+            </div>
+            <div id="dashTodayTasksPreview" class="dash-today-tasks" hidden></div>
+            <div class="dash-mini-actions cols-2">
+              <button id="dashAddEventBtn" class="dash-mini-btn dash-mini-primary" type="button">＋ 予定追加</button>
+              <button id="dashOpenFlyerBtn" class="dash-mini-btn dash-mini-sale" type="button">🏷️ チラシ特売</button>
+              <button id="dashOpenShiftBtn" class="dash-mini-btn" type="button">🗓️ シフト入力</button>
+              <button id="dashOpenCalBtn" class="dash-mini-btn" type="button">カレンダー ›</button>
+            </div>
+          </div>
+
+          <!-- 3. 買い物リスト（ペアカレ共有）プレビューカード -->
+          <div id="dashShoppingCard" class="dash-card dash-card-tap" role="button" tabindex="0">
+            <div class="dash-card-head">
+              <h2 class="dash-card-title">🛒 買い物リスト（ふたり共有）</h2>
+              <span id="dashShopMeta" class="dash-card-meta">確認中...</span>
+            </div>
+            <div id="dashTodayShopping" class="dash-shopping-line">買い物リストを確認中...</div>
+          </div>
+
+          <!-- 4. 今月の家計カード（予算残り ＋ カテゴリ別支出円グラフ） -->
+          <div id="dashBudgetCard" class="dash-card">
+            <div class="dash-card-head">
+              <h2 class="dash-card-title">💰 今月の家計</h2>
+              <div class="dash-budget-head-right">
+                <span id="dashBudgetMonthLabel" class="dash-card-meta"></span>
+                <div class="dash-scope-seg" role="group" aria-label="支出集計範囲">
+                  <button type="button" class="dash-scope-btn active" data-budget-scope="variable">変動費</button>
+                  <button type="button" class="dash-scope-btn" data-budget-scope="all">全支出</button>
+                </div>
+              </div>
+            </div>
+            <div id="dashBudgetTapArea" class="dash-card-tap-inner" role="button" tabindex="0">
+              <div class="dash-remain-box">
+                <div class="dash-remain-top">
+                  <span id="dashRemainLabel" class="dash-balance-label">今月の予算残り</span>
+                  <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                    <span id="dashRemainStatusPill" class="dash-remain-pill" hidden>予算超過</span>
+                    <button id="dashEditBudgetBtn" class="dash-link-btn" type="button">予算設定 ›</button>
+                  </div>
+                </div>
+                <div id="dashBudgetRemainNum" class="dash-balance-num">¥0</div>
+                <div class="dash-budget-bar-wrap">
+                  <div class="dash-bar-track">
+                    <div id="dashBudgetBarFill" class="dash-bar-fill" style="width: 0%;"></div>
+                  </div>
+                  <span id="dashBudgetPctText" class="dash-budget-pct">0%</span>
+                </div>
+                <div id="dashMonthExpenseSub" class="dash-sub-note">支出：¥0 ／ 予算：¥0</div>
+              </div>
+
+              <div class="dash-donut-section">
+                <div id="dashExpenseDonutWrap" class="dash-donut-wrap" aria-label="カテゴリ別支出の円グラフ"></div>
+                <div id="dashExpenseLegend" class="dash-donut-legend">
+                  <span class="dash-muted">今月の支出データはまだありません</span>
+                </div>
+              </div>
+            </div>
+            <div class="dash-mini-actions cols-3">
+              <button id="dashQuickInputBtn" class="dash-mini-btn" type="button">＋ 記帳</button>
+              <button id="dashQuickReceiptBtn" class="dash-mini-btn dash-mini-primary" type="button">📷 レシート</button>
+              <button id="dashOpenKakeiboBtn" class="dash-mini-btn" type="button">家計を開く ›</button>
+            </div>
+          </div>
+
+          <!-- 5. 冷蔵庫・レシピカード -->
+          <div id="dashFridgeCard" class="dash-card">
+            <div class="dash-card-head">
+              <h2 class="dash-card-title">🍳 冷蔵庫・レシピ</h2>
+              <span id="dashFridgeStatusPill" class="dash-status-pill">同期中...</span>
+            </div>
+            <div id="dashFridgeCountRow" class="dash-fridge-stat">
+              <span class="dash-green-dot">●</span>
+              <span id="dashFridgeCountText">在庫を確認中...</span>
+            </div>
+            <div class="dash-chip-row">
+              <button id="dashGoFridgeBtn" class="dash-chip" type="button">🧊 在庫を見る</button>
+              <button id="dashGoReadyBtn" class="dash-chip" type="button">🍳 作れるレシピ</button>
+              <button id="dashGoRecipeBtn" class="dash-chip" type="button">📚 レシピ帳</button>
+            </div>
+          </div>
+
+          <div class="home-footer-note">
+            <span>🐾 あしあと v8.0.0（ふたりの軌跡）</span>
+          </div>
+        </div>
+
+        <!-- サブビュー2：自分のタスク（パートナーの個人ToDoは非表示） -->
+        <div id="homeSubTasks" class="home-sub-panel" hidden>
+          <div class="dash-card">
+            <div class="dash-card-head">
+              <h2 class="dash-card-title" id="homeTaskHeading">✅ 自分のタスク</h2>
+              <button id="openPaircalTaskCalBtn" class="dash-link-btn" type="button">カレンダーで詳しく ›</button>
+            </div>
+            <form id="homeTaskAddForm" class="hub-quick-form">
+              <input id="homeTaskInput" type="text" class="hub-quick-input" placeholder="自分のやることを追加（相手には非表示）" autocomplete="off" />
+              <button type="submit" class="hub-quick-submit">追加</button>
+            </form>
+            <details class="hub-mini-acc" style="margin-bottom:10px;">
+              <summary>個人タスクの非共有ルールについて</summary>
+              <p class="hub-acc-text">
+                Google ToDo連携やここから登録した個人タスクは<strong>現在の利用者（ゆうと／さや）のものだけ表示</strong>され、パートナー側の個人タスクは表示されません。ふたりで共有したい買い物項目は「買い物」タブへ登録してください。
+              </p>
+            </details>
+            <div id="homeTaskActiveList" class="hub-check-list"></div>
+            <details class="hub-mini-acc" id="homeTaskDoneAcc">
+              <summary id="homeTaskDoneSummary">完了済み（0件）</summary>
+              <div id="homeTaskDoneList" class="hub-check-list completed"></div>
+            </details>
+          </div>
+        </div>
+
+        <!-- サブビュー3：買い物リスト（ペアカレに一本化・ふたり共有） -->
+        <div id="homeSubShopping" class="home-sub-panel" hidden>
+          <div class="dash-card">
+            <div class="dash-card-head">
+              <h2 class="dash-card-title">🛒 買い物リスト（ふたり共有）</h2>
+              <button id="homeShopOpenPaircalBtn" class="dash-link-btn" type="button">ペアカレで詳しく ›</button>
+            </div>
+            <form id="homeShopAddForm" class="hub-quick-form">
+              <input id="homeShopInput" type="text" class="hub-quick-input" placeholder="買うものを追加（例：卵、牛乳、玉ねぎ）" autocomplete="off" />
+              <button type="submit" class="hub-quick-submit">追加</button>
+            </form>
+            <details class="hub-mini-acc" style="margin-bottom:10px;">
+              <summary>買い物リストの仕組みについて</summary>
+              <p class="hub-acc-text">
+                <strong>ペアカレの買い物リストに一本化</strong>しています。ゆうと・さやの両方に共有表示され、レシピの不足食材追加からもここへ入ります。買い物が終わったら下のボタンからレシートを読み取ると家計簿・在庫へ一括反映されます。
+              </p>
+            </details>
+            <div id="homeShopActiveList" class="hub-check-list"></div>
+            <details class="hub-mini-acc" id="homeShopDoneAcc">
+              <summary id="homeShopDoneSummary">購入済み（0件）</summary>
+              <div id="homeShopDoneList" class="hub-check-list completed"></div>
+            </details>
+            <div class="dash-mini-actions" style="margin-top:12px;">
+              <button id="homeShopReceiptBtn" class="dash-mini-btn dash-mini-primary" type="button">📷 買ったレシートを読み取る</button>
+              <button id="homeShopSyncBtn" class="dash-mini-btn" type="button">🔄 最新化</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4つの機能ビュー（iframe・二重バーなし・セーフエリア対応） -->
+    <iframe id="frame-paircal" class="app-frame" data-src="./apps/paircal/index.html?v=8.0.0" title="ペアカレ"></iframe>
+    <iframe id="frame-receipt" class="app-frame" data-src="./apps/receipt/index.html?v=8.0.0" title="レシート読取"></iframe>
+    <iframe id="frame-kakeibo" class="app-frame" data-src="./apps/kakeibo/index.html?v=8.0.0" title="家計簿"></iframe>
+    <iframe id="frame-recipe" class="app-frame" data-src="./apps/recipe/index.html?v=8.0.0" title="レシピ・冷蔵庫"></iframe>
+  </main>
+
+  <!-- 統一1段ボトムナビ（線画SVG統一 ＋ 中央コンテキスト連動FAB・長押しクイックメニュー） -->
+  <nav class="hub-nav" aria-label="アプリ切替">
+    <button type="button" class="nav-tab active" data-tab="home">
+      <span class="nav-svg-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/><path d="M9 21v-6h6v6"/></svg>
+      </span>
+      <span class="nav-lbl">ホーム</span>
+    </button>
+    <button type="button" class="nav-tab" data-tab="paircal">
+      <span class="nav-svg-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+      </span>
+      <span class="nav-lbl">カレンダー</span>
+    </button>
+    <button type="button" id="hubCenterFabBtn" class="nav-tab nav-tab-center" data-tab="center-action" aria-label="クイック操作">
+      <span class="nav-cam-fab">
+        <span id="hubCenterFabIcon" class="nav-cam-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        </span>
+        <span id="navReceiptBadge" class="nav-cam-badge" hidden>0</span>
+      </span>
+      <span id="hubCenterFabLabel" class="nav-lbl">レシート</span>
+    </button>
+    <button type="button" class="nav-tab" data-tab="kakeibo">
+      <span class="nav-svg-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="14" rx="3"/><path d="M16 13h2"/><path d="M2 10h20"/></svg>
+      </span>
+      <span class="nav-lbl">家計</span>
+    </button>
+    <button type="button" class="nav-tab" data-tab="recipe">
+      <span class="nav-svg-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M10 7h6"/><path d="M10 11h4"/></svg>
+      </span>
+      <span class="nav-lbl">レシピ</span>
+    </button>
+  </nav>
+
+  <!-- 中央ボタン長押し：クイックアクションシート -->
+  <div id="hubQuickSheet" class="hub-modal-bg hub-sheet-bg" hidden>
+    <div class="hub-sheet" role="dialog" aria-modal="true" aria-label="クイック操作">
+      <div class="hub-sheet-handle"></div>
+      <div class="hub-modal-head">
+        <h2>⚡ クイック操作（どの画面からでも1タップ）</h2>
+        <button id="hubCloseQuickSheetBtn" class="hub-close" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <div class="hub-quick-grid">
+        <button type="button" class="hub-quick-tile" data-quick="receipt"><span>📷</span><strong>レシート読取</strong></button>
+        <button type="button" class="hub-quick-tile" data-quick="flyer-sale"><span>🏷️</span><strong>チラシ特売</strong></button>
+        <button type="button" class="hub-quick-tile" data-quick="add-event"><span>📅</span><strong>予定を追加</strong></button>
+        <button type="button" class="hub-quick-tile" data-quick="shift-mode"><span>🗓️</span><strong>シフト入力</strong></button>
+        <button type="button" class="hub-quick-tile" data-quick="kakei-input"><span>💰</span><strong>支出を記帳</strong></button>
+        <button type="button" class="hub-quick-tile" data-quick="add-task"><span>✅</span><strong>タスク追加</strong></button>
+        <button type="button" class="hub-quick-tile" data-quick="add-shopping"><span>🛒</span><strong>買い物リスト</strong></button>
+        <button type="button" class="hub-quick-tile" data-quick="add-recipe"><span>🍳</span><strong>レシピ登録</strong></button>
+        <button type="button" class="hub-quick-tile" data-quick="open-settings"><span>⚙️</span><strong>統合設定</strong></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 🏷️ チラシ特売タップ選択登録モーダル（Geminiコードブロック貼り付け・API料金0円） -->
+  <div id="hubFlyerModal" class="hub-modal-bg" hidden>
+    <div class="hub-modal hub-modal-tall" role="dialog" aria-modal="true" aria-label="チラシ特売をタップ選択して登録">
+      <div class="hub-modal-head">
+        <h2>🏷️ チラシ特売をタップ選択（API 0円）</h2>
+        <button id="hubCloseFlyerBtn" class="hub-close" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <p class="hub-modal-note" style="background:#FFF7ED;border-color:#FED7AA;color:#9A3412;">
+        Geminiが出した <strong># [特売チラシ]</strong> のコードブロックを貼り付けて、<strong>登録したい内容だけポンポンタップ✅</strong>してスーパー特売カレンダーへ登録できます。
+      </p>
+
+      <!-- Step 1: 貼り付けエリア -->
+      <div id="hubFlyerPasteStep" class="flyer-step">
+        <button id="hubFlyerPasteClipboardBtn" class="hub-save-btn flyer-paste-btn" type="button">
+          📋 クリップボードから貼り付けて読み込む
+        </button>
+        <textarea id="hubFlyerTextarea" class="flyer-textarea" rows="5" placeholder="ここにGeminiのコードブロックを貼り付け&#10;例:&#10;# [特売チラシ] ハローズ&#10;[2026-12-26]&#10;- 卵 1パック | 100円&#10;- 豚こま肉 100g | 98円"></textarea>
+        <button id="hubFlyerParseBtn" class="hub-soft-btn" type="button" style="width:100%;">
+          🔍 貼り付けた内容から候補を展開する
+        </button>
+      </div>
+
+      <!-- Step 2: タップ選択リスト -->
+      <div id="hubFlyerSelectStep" class="flyer-step" hidden>
+        <div class="flyer-store-bar">
+          <label for="hubFlyerStoreSelect" class="flyer-store-lbl">🛒 登録先スーパー</label>
+          <select id="hubFlyerStoreSelect" class="flyer-store-sel"></select>
+        </div>
+
+        <div class="flyer-toolbar">
+          <span id="hubFlyerSelectedCount" class="flyer-count-pill">0件選択中</span>
+          <div class="flyer-toolbar-btns">
+            <button id="hubFlyerSelectAllBtn" class="hub-soft-btn flyer-mini-btn" type="button">全選択</button>
+            <button id="hubFlyerClearAllBtn" class="hub-soft-btn flyer-mini-btn" type="button">全解除</button>
+            <button id="hubFlyerRepasteBtn" class="hub-soft-btn flyer-mini-btn" type="button">貼り直す</button>
+          </div>
+        </div>
+
+        <div id="hubFlyerItemList" class="flyer-item-list"></div>
+
+        <div class="flyer-options">
+          <label class="flyer-opt-check">
+            <input id="hubFlyerGroupByDateChk" type="checkbox" checked />
+            <span>同じ日の特売は1件にまとめる（見やすく登録）</span>
+          </label>
+          <label class="flyer-opt-check">
+            <input id="hubFlyerAlsoShoppingChk" type="checkbox" />
+            <span>選んだ内容を共有買い物リストにも追加する</span>
+          </label>
+        </div>
+
+        <button id="hubFlyerCommitBtn" class="hub-save-btn flyer-commit-btn" type="button" disabled>
+          ✅ 登録したい内容をタップして選んでください
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 統合設定モーダル（全機能の設定をここから一括管理・長文はアコーディオン） -->
+  <div id="hubSettingsModal" class="hub-modal-bg" hidden>
+    <div class="hub-modal hub-modal-tall" role="dialog" aria-modal="true" aria-label="統合設定">
+      <div class="hub-modal-head">
+        <h2>⚙️ あしあと 設定（v8.0.0）</h2>
+        <button id="hubCloseModalBtn" class="hub-close" type="button" aria-label="閉じる">✕</button>
+      </div>
+
+      <button id="hubOpenManualFromSettingsBtn" class="hub-manual-banner" type="button">
+        <span>📖</span>
+        <span class="hub-manual-banner-txt">
+          <strong>使い方・説明書を見る</strong>
+          <small>アコーディオン式ガイド（全機能まとめ）</small>
+        </span>
+        <span class="hub-chev">›</span>
+      </button>
+
+      <!-- 1. 共通・起動時表示（写真・コメント編集含む）・テーマ設定 -->
+      <details class="hub-acc" open>
+        <summary>👤 共通・起動時表示（写真・コメント）・テーマ</summary>
+        <div class="hub-acc-body">
+          <div class="hub-field">
+            <label for="hubOwnerSelect">利用者（自分）</label>
+            <select id="hubOwnerSelect">
+              <option value="yuto">ゆうと</option>
+              <option value="saya">さや</option>
+            </select>
+          </div>
+
+          <div class="hub-field">
+            <label for="hubThemeSelect">アプリ共通アクセントカラー</label>
+            <select id="hubThemeSelect">
+              <option value="emerald">🌿 エメラルド（標準）</option>
+              <option value="indigo">💙 インディゴ（ブルー系）</option>
+              <option value="rose">🌸 ローズ（ピンク系）</option>
+              <option value="amber">🍊 アンバー（オレンジ系）</option>
+            </select>
+          </div>
+
+          <div class="hub-sub-box">
+            <div class="hub-sub-box-title" id="hubSplashBoxTitle">🌅 起動時表示の設定（この端末・ゆうと専用／完全別個）</div>
+
+            <div class="hub-toggle-row">
+              <label for="hubSplashEnabledToggle">
+                <strong>起動時画面（スプラッシュ）を表示</strong>
+                <small>起動直後に写真やコメントを表示</small>
+              </label>
+              <input id="hubSplashEnabledToggle" type="checkbox" class="hub-switch" checked />
+            </div>
+
+            <div class="hub-toggle-row">
+              <label for="hubSplashTodayToggle">
+                <strong>起動時に「今日の予定・シフト」も表示</strong>
+                <small>起動画面とホーム両方で今日を確認</small>
+              </label>
+              <input id="hubSplashTodayToggle" type="checkbox" class="hub-switch" checked />
+            </div>
+
+            <div class="hub-field">
+              <label for="hubSplashDurationSelect">起動画面の自動閉じ時間</label>
+              <select id="hubSplashDurationSelect">
+                <option value="2500">2.5秒（サクッと）</option>
+                <option value="4000">4.0秒（ゆっくり見る）</option>
+                <option value="0">手動タップまで表示したまま</option>
+              </select>
+            </div>
+
+            <div class="hub-field">
+              <label for="hubSplashMsgInput">起動時コメント（メッセージ）</label>
+              <input id="hubSplashMsgInput" type="text" maxlength="60" placeholder="今日も一日お疲れ様💕" />
+            </div>
+
+            <div class="hub-field">
+              <label>起動時のお気に入り写真（複数登録でランダム表示）</label>
+              <input id="hubSplashPhotoInput" type="file" accept="image/*" multiple hidden />
+              <div id="hubSplashPhotoGrid" class="hub-photo-grid"></div>
+              <div class="hub-photo-btn-row">
+                <button id="hubAddSplashPhotoBtn" type="button" class="hub-soft-btn" style="flex:1;">📷 写真を追加（複数OK）</button>
+                <button id="hubClearSplashPhotosBtn" type="button" class="hub-danger-btn" style="flex:0 0 auto;padding:10px 12px;">全削除</button>
+              </div>
+            </div>
+
+            <button id="hubPreviewSplashBtn" class="hub-soft-btn" type="button" style="width:100%;">👀 起動時画面をプレビュー</button>
+          </div>
+
+          <details class="hub-mini-acc" style="margin-top:10px;">
+            <summary>🔌 GAS接続設定（レシピ・冷蔵庫・レシート共通）</summary>
+            <p class="hub-acc-text">保存するとレシート・家計簿・レシピすべてに自動反映されます。</p>
+            <div class="hub-field">
+              <label for="hubGasUrlInput">GAS WebアプリURL</label>
+              <input id="hubGasUrlInput" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+            </div>
+            <div class="hub-field">
+              <label for="hubPasscodeInput">合言葉（パスコード）</label>
+              <input id="hubPasscodeInput" type="text" placeholder="合言葉を入力" />
+            </div>
+          </details>
+
+          <button id="hubSaveSettingsBtn" class="hub-save-btn" type="button" style="width:100%;margin-top:10px;">✅ 共通・起動時設定を保存して反映</button>
+        </div>
+      </details>
+
+      <!-- 2. カレンダー（ペアカレ）の全設定 -->
+      <details class="hub-acc">
+        <summary>📅 カレンダー（ペアカレ）の設定</summary>
+        <div class="hub-acc-body">
+          <details class="hub-mini-acc">
+            <summary>カレンダー設定で変更できる内容</summary>
+            <p class="hub-acc-text">2人の名前・アイコン・共有合言葉・勤務シフトスタンプ・予定カテゴリ・着せ替え・残業/休一致確認・Google同期などを修正できます。</p>
+          </details>
+          <div class="hub-setting-links">
+            <button type="button" class="hub-setting-row" data-sub-target="paircal" data-sub-action="open-settings">
+              <span>⚙️ ペアカレ本体設定（ペア名・合言葉・通知・同期）</span><span class="hub-chev">›</span>
+            </button>
+            <button type="button" class="hub-setting-row" data-sub-target="paircal" data-sub-action="open-shift">
+              <span>🗓️ シフトスタンプ入力・編集</span><span class="hub-chev">›</span>
+            </button>
+            <button type="button" class="hub-setting-row" data-sub-target="paircal" data-sub-action="open-theme">
+              <span>🎨 カレンダーのテーマ着せ替え</span><span class="hub-chev">›</span>
+            </button>
+            <button type="button" class="hub-setting-row" data-sub-target="paircal" data-sub-action="open-photo">
+              <span>📷 シフト表・カレンダーを画像保存</span><span class="hub-chev">›</span>
+            </button>
+            <button type="button" class="hub-setting-row" data-sub-target="paircal" data-sub-action="open-tasks">
+              <span>✅ タスク専用カレンダーを開く</span><span class="hub-chev">›</span>
+            </button>
+            <button type="button" class="hub-setting-row" data-sub-target="paircal" data-sub-action="trigger-sync">
+              <span>🔄 ペアカレを今すぐ同期</span><span class="hub-chev">›</span>
+            </button>
+          </div>
+        </div>
+      </details>
+
+      <!-- 3. 家計簿（KakeiFlow）の全設定 -->
+      <details id="hubSettingsKakeiboAcc" class="hub-acc">
+        <summary>💰 家計簿（KakeiFlow）の設定</summary>
+        <div class="hub-acc-body">
+          <div class="hub-inline-budget">
+            <label for="hubMonthlyBudgetInput">今月の変動費予算（円）</label>
+            <div class="hub-inline-budget-row">
+              <input id="hubMonthlyBudgetInput" type="number" inputmode="numeric" placeholder="例：80000" />
+              <button id="hubSaveBudgetBtn" type="button" class="hub-quick-submit">保存</button>
+            </div>
+          </div>
+          <div class="hub-setting-links">
+            <button type="button" class="hub-setting-row" data-sub-target="kakeibo" data-sub-action="open-modal" data-sub-param="fixed-list">
+              <span>📅 固定費の管理（毎月の自動計上）</span><span class="hub-chev">›</span>
+            </button>
+            <button type="button" class="hub-setting-row" data-sub-target="kakeibo" data-sub-action="open-modal" data-sub-param="categories">
+              <span>🏷️ 費目カテゴリの追加・編集・削除</span><span class="hub-chev">›</span>
+            </button>
+            <button type="button" class="hub-setting-row" data-sub-target="kakeibo" data-sub-action="open-modal" data-sub-param="ui-custom">
+              <span>🎨 表示カスタム・既定の支払い口座</span><span class="hub-chev">›</span>
+            </button>
+            <button type="button" class="hub-setting-row" data-sub-target="kakeibo" data-sub-action="open-modal" data-sub-param="start-date">
+              <span>🗓️ 家計簿の集計開始日</span><span class="hub-chev">›</span>
+            </button>
+            <button type="button" class="hub-setting-row" data-sub-target="kakeibo" data-sub-action="open-modal" data-sub-param="analytics">
+              <span>📊 支出分析・予算詳細</span><span class="hub-chev">›</span>
+            </button>
+            <button type="button" class="hub-setting-row" data-sub-target="kakeibo" data-sub-action="open-annual">
+              <span>📆 年間収支まとめ（1/1〜12/31）</span><span class="hub-chev">›</span>
+            </button>
+            <button type="button" class="hub-setting-row" data-sub-target="kakeibo" data-sub-action="open-modal" data-sub-param="ai-settings">
+              <span>🤖 AI記帳設定（Gemini API）</span><span class="hub-chev">›</span>
+            </button>
+            <button type="button" class="hub-setting-row" data-sub-target="kakeibo" data-sub-action="open-modal" data-sub-param="backup">
+              <span>📤 家計簿バックアップ・復元・共有</span><span class="hub-chev">›</span>
+            </button>
+          </div>
+        </div>
+      </details>
+
+      <!-- 4. レシピ・冷蔵庫の設定 -->
+      <details class="hub-acc">
+        <summary>🍳 レシピ・冷蔵庫の設定</summary>
+        <div class="hub-acc-body">
+          <details class="hub-mini-acc">
+            <summary>買い物リストの運用について</summary>
+            <p class="hub-acc-text">買い物リストは<strong>ペアカレ側へ一本化</strong>されています。レシピで不足食材を追加すると自動でホーム・ペアカレの買い物リストに入ります。</p>
+          </details>
+          <div class="hub-setting-links">
+            <button type="button" class="hub-setting-row" data-sub-target="recipe" data-sub-action="open-fridge-init">
+              <span>🧊 冷蔵庫の中身一括設定・定番マスタ追加</span><span class="hub-chev">›</span>
+            </button>
+            <button type="button" class="hub-setting-row" data-sub-target="recipe" data-sub-action="open-skills">
+              <span>✨ Gemini用レシピ＆レシートスキル設定</span><span class="hub-chev">›</span>
+            </button>
+            <button type="button" class="hub-setting-row" data-sub-target="recipe" data-sub-action="open-settings">
+              <span>⚙️ レシピ帳・GAS連携詳細設定</span><span class="hub-chev">›</span>
+            </button>
+            <button type="button" class="hub-setting-row" data-sub-target="recipe" data-sub-action="sync-now">
+              <span>🔄 レシピ・冷蔵庫在庫を今すぐ同期</span><span class="hub-chev">›</span>
+            </button>
+          </div>
+        </div>
+      </details>
+
+      <!-- 5. アプリ更新・データ引継ぎ -->
+      <details class="hub-acc">
+        <summary>🔄 アプリ更新・既存データ引継ぎ</summary>
+        <div class="hub-acc-body">
+          <details class="hub-mini-acc">
+            <summary>旧単独アプリからのデータ引継ぎについて</summary>
+            <p class="hub-acc-text">初回起動時に自動で引き継がれます。もし旧単独版KakeiFlowのデータを取り込み直したい場合は下のボタンから安全に読み込めます（現在の利用者専用領域へ保存されます）。</p>
+          </details>
+          <div class="hub-modal-actions">
+            <button id="hubReloadAllBtn" class="hub-soft-btn" type="button">🔄 読み込み済みタブをすべて再読込</button>
+            <button id="hubImportLegacyKakeiboBtn" class="hub-save-btn hub-copy-btn" type="button">📥 旧単独家計簿データをこの利用者へ取り込む</button>
+          </div>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <!-- 使い方・説明書モーダル（すべてアコーディオン形式） -->
+  <div id="hubManualModal" class="hub-modal-bg" hidden>
+    <div class="hub-modal hub-modal-tall" role="dialog" aria-modal="true" aria-label="あしあと 説明書">
+      <div class="hub-modal-head">
+        <h2>📖 あしあと 使い方・説明書</h2>
+        <button id="hubCloseManualBtn" class="hub-close" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <p class="hub-manual-lead">知りたい項目をタップして開けます（v8.0.0）</p>
+
+      <details class="hub-acc" open>
+        <summary>1. 基本操作と下部ナビ（1段統一）</summary>
+        <div class="hub-acc-body hub-manual-body">
+          <ul>
+            <li>下部のバーだけで <strong>ホーム / カレンダー / 中央ボタン / 家計 / レシピ</strong> をシームレスに切り替えられます。</li>
+            <li><strong>中央の丸ボタンは開いているタブに自動連動</strong>します：
+              <ul>
+                <li>ホーム表示中 → <strong>📷 レシート読取</strong></li>
+                <li>カレンダー表示中 → <strong>📅 予定を追加</strong></li>
+                <li>家計表示中 → <strong>＋ かんたん記帳</strong></li>
+                <li>レシピ表示中 → <strong>＋ レシピ・食材登録</strong></li>
+              </ul>
+            </li>
+            <li><strong>中央ボタンを長押し</strong>すると、どの画面からでも全機能へ飛べる「⚡ クイック操作メニュー」が開きます。</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="hub-acc">
+        <summary>2. アプリ起動時とホーム画面の見方</summary>
+        <div class="hub-acc-body hub-manual-body">
+          <ul>
+            <li><strong>アプリ起動時</strong>：お気に入り写真・コメントと一緒に、<strong>今日のシフト・予定</strong>が表示されます（写真やコメントの編集、表示ON/OFF、秒数は ⚙️ 統合設定の「起動時表示」からいつでも修正できます）。</li>
+            <li><strong>ホーム上部切替（スクロール固定）</strong>：<code>今日</code>・<code>タスク</code>・<code>買い物</code> は下にスクロールしても常に上部に固定されます。</li>
+            <li><strong>タスクの非共有ルール</strong>：Google ToDo連携を含む個人タスクは<strong>自分の分だけ表示</strong>され、パートナーの個人タスクとは混ざりません。</li>
+            <li><strong>買い物リスト</strong>：ペアカレの買い物リストに一本化され、ゆうと・さやで共有されます。</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="hub-acc">
+        <summary>3. カレンダーと「シフト入力モード」</summary>
+        <div class="hub-acc-body hub-manual-body">
+          <ul>
+            <li>普段は下部バーをなくして<strong>6週目まで広く表示</strong>されます。</li>
+            <li><strong>シフト入力</strong>：カレンダー上部の <strong>「シフト」</strong> ボタンをタップすると、下からスタンプ入力パネルが開きます。連続入力が終わったら閉じてください。</li>
+            <li><strong>予定追加</strong>：日付をタップ、または下ナビ中央の <strong>「予定追加」</strong> ボタンから登録できます。</li>
+            <li><strong>補助機能（⋯ メニュー）</strong>：残業集計・休一致・相手の予定・画像保存・タスク一覧などは右上の <strong>「⋯」</strong> にまとまっています。</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="hub-acc">
+        <summary>4. レシート読取と自動反映</summary>
+        <div class="hub-acc-body hub-manual-body">
+          <ul>
+            <li>最大5枚のレシートをまとめて撮影・選択してAI解析できます。</li>
+            <li>解析後は <strong>「今すぐ確認して反映」</strong> または <strong>「あとで確認（一時保存）」</strong> を選べます。</li>
+            <li>確定すると <strong>家計簿の支出登録・冷蔵庫在庫「あり」更新・買い物完了</strong> が一括で行われます。</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="hub-acc">
+        <summary>5. 家計簿の使い方</summary>
+        <div class="hub-acc-body hub-manual-body">
+          <ul>
+            <li>上部の固定バーで <strong>サマリー / 明細 / 口座・資産 / 管理</strong> をスクロール中でもいつでも切り替えられます。</li>
+            <li>右上の <strong>「📷 レシート」</strong> から即レシート読取へ、下ナビ中央の <strong>「記帳」</strong> から手入力へ切り替えられます。</li>
+            <li>月間予算・固定費・費目カテゴリ・AI設定・バックアップは <strong>統合設定（⚙️）</strong> からも直接編集できます。</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="hub-acc">
+        <summary>6. レシピ・冷蔵庫の使い方</summary>
+        <div class="hub-acc-body hub-manual-body">
+          <ul>
+            <li>上部の固定バーで <strong>一覧 / 作れる / 在庫</strong> を切り替えられます（買い物リストはホーム＆ペアカレへ一本化）。</li>
+            <li>レシピ詳細で不足食材を追加すると、自動でホーム＆ペアカレの共有買い物リストへ入ります。</li>
+            <li>新規レシピ・食材登録は下ナビ中央の <strong>「登録」</strong> ボタンから行えます。</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="hub-acc">
+        <summary>7. 統合設定（⚙️）と困ったとき（Q&A）</summary>
+        <div class="hub-acc-body hub-manual-body">
+          <ul>
+            <li><strong>Q. 起動時の写真やコメントはどこで変える？</strong><br />⚙️ 統合設定 →「共通・起動時表示」の項目内で、写真の追加・削除・コメント修正・プレビューまで直接行えます。</li>
+            <li><strong>Q. パートナーの個人タスクが見える？</strong><br />見えません。設定の「利用者（ゆうと／さや）」に合わせて自分の個人タスクだけ表示し、買い物リストだけを共有表示します。</li>
+            <li><strong>Q. 家計簿のデータはお互いから見える？</strong><br />見えません。利用者ごとにデータと予算設定を完全分離しているため、同じスマホで切り替えてもお互いの残高・明細は表示されません。</li>
+          </ul>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <!-- 初回起動：利用者選択モーダル（既存本番データの安全な自動引継ぎ） -->
+  <div id="hubOnboardingModal" class="hub-modal-bg" hidden>
+    <div class="hub-modal" role="dialog" aria-modal="true" aria-label="あしあと 初回設定">
+      <div class="onboard-hero">
+        <img src="./icon-192.png" alt="あしあと" class="onboard-icon" />
+        <h2 class="onboard-title">🐾 あしあと へようこそ！</h2>
+        <p class="onboard-desc">このスマホを使う人を選んでください。<br />既存のカレンダー・家計簿データを自動で安全に引き継ぎます。</p>
+      </div>
+      <div class="onboard-btns">
+        <button type="button" class="onboard-btn onboard-a" data-onboard-owner="yuto">
+          <span class="onboard-emoji">🐻</span>
+          <strong>ゆうと</strong>
+          <small>ゆうとのスマホとして開始</small>
+        </button>
+        <button type="button" class="onboard-btn onboard-b" data-onboard-owner="saya">
+          <span class="onboard-emoji">🐰</span>
+          <strong>さや</strong>
+          <small>さやのスマホとして開始</small>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="hubToast" class="hub-toast" hidden></div>
+  <script src="./app.js?v=8.0.0"></script>
+</body>
+</html>
