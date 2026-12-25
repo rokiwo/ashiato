@@ -110,6 +110,7 @@
 
   // ペアカレStoreキャッシュ & 起動時写真エディタの編集中リスト
   let paircalStoreCache = null;
+  let activeHubConfigCache = null;
   let editingSplashPhotos = [];
   let splashPhotosTouched = false;
 
@@ -123,8 +124,26 @@
     try {
       localStorage.setItem(key, val);
       return true;
-    } catch (ignore) {
-      return false;
+    } catch (e) {
+      // localStorage 5MB上限到達時：IndexedDBに退避済みの大容量キャッシュキーだけ整理して再保存
+      try {
+        [
+          'oishikattaFridge.cache.v1',
+          'kakeiflow_store_data_permanent_yuto',
+          'kakeiflow_store_data_permanent_saya',
+          'TEST_oishikattaFridge.cache.v1',
+          'TEST_kakeiflow_store_data_permanent_yuto',
+          'TEST_kakeiflow_store_data_permanent_saya'
+        ].forEach((k) => {
+          if (k !== key) {
+            try { localStorage.removeItem(k); } catch (ignore) {}
+          }
+        });
+        localStorage.setItem(key, val);
+        return true;
+      } catch (e2) {
+        return false;
+      }
     }
   }
 
@@ -220,6 +239,9 @@
   }
 
   function loadHubConfig() {
+    if (activeHubConfigCache && typeof activeHubConfigCache === 'object') {
+      return Object.assign({}, activeHubConfigCache);
+    }
     const legacyCreds = readLegacyRecipeCredentials();
     const defaults = {
       owner: 'yuto',
@@ -254,7 +276,7 @@
           saya: normalizeProfile(rawProfiles.saya, owner === 'saya' ? legacyPrefs : defaultSplashPrefs())
         };
         const activeSp = splashProfiles[owner];
-        return {
+        activeHubConfigCache = {
           owner,
           gasUrl: String(p.gasUrl || defaults.gasUrl).trim(),
           passcode: String(p.passcode || defaults.passcode).trim(),
@@ -265,9 +287,22 @@
           splashMessage: activeSp.splashMessage,
           splashProfiles
         };
+        return Object.assign({}, activeHubConfigCache);
       }
     } catch (ignore) {}
     return Object.assign({}, defaults, defaultSplashPrefs());
+  }
+
+  async function hydrateHubConfigFromIdb() {
+    try {
+      const idbCfg = await readIdbKey('HubLocalDB', 'kv', HUB_CFG_KEY);
+      if (idbCfg && typeof idbCfg === 'object' && (idbCfg.owner === 'yuto' || idbCfg.owner === 'saya')) {
+        activeHubConfigCache = idbCfg;
+        safeSetLs(HUB_CFG_KEY, JSON.stringify(idbCfg));
+        return true;
+      }
+    } catch (ignore) {}
+    return Boolean(localStorage.getItem(HUB_CFG_KEY));
   }
 
   function getSplashPrefsForOwner(cfg, ownerKey) {
@@ -334,8 +369,8 @@
         }
       }
       if (legacyStore && Array.isArray(legacyStore.accounts)) {
+        // IndexedDBへ安全保存（localStorageの5MB枠を圧迫しない）
         await writeIdbKey('KakeiFlowBackupDB', 'kv', kakeiboIdbKeyForOwner(who), legacyStore);
-        safeSetLs(kakeiboLsKeyForOwner(who), JSON.stringify(legacyStore));
         migratedStore = true;
       }
     }
@@ -361,7 +396,9 @@
   }
 
   function syncConfigToAllProdApps(cfg) {
+    activeHubConfigCache = Object.assign({}, cfg);
     safeSetLs(HUB_CFG_KEY, JSON.stringify(cfg));
+    void writeIdbKey('HubLocalDB', 'kv', HUB_CFG_KEY, activeHubConfigCache);
     applyHubTheme(cfg.theme);
 
     safeSetLs('receipt_hub_v1_config', JSON.stringify({
@@ -1672,6 +1709,15 @@
     }
   }
 
+  function buildFrameUrl(tabKey, baseSrc) {
+    if (!baseSrc) return '';
+    if (tabKey === 'kakeibo' || tabKey === 'receipt') {
+      const sep = baseSrc.includes('?') ? '&' : '?';
+      return `${baseSrc}${sep}owner=${encodeURIComponent(getActiveOwnerKey())}`;
+    }
+    return baseSrc;
+  }
+
   function switchTab(tabKey, opts = {}) {
     currentTab = tabKey;
     document.querySelectorAll('.nav-tab[data-tab]').forEach((btn) => {
@@ -1687,7 +1733,7 @@
       const isTarget = fr.id === 'frame-' + tabKey;
       if (isTarget) {
         if (!fr.getAttribute('src') && fr.dataset.src) {
-          fr.setAttribute('src', fr.dataset.src);
+          fr.setAttribute('src', buildFrameUrl(tabKey, fr.dataset.src));
         }
       }
       fr.classList.toggle('active', isTarget);
@@ -1707,8 +1753,13 @@
     const fr = document.getElementById('frame-' + tabKey);
     if (fr && fr.getAttribute('src')) {
       frameReady[tabKey] = false;
-      try { fr.contentWindow.location.reload(); } catch (ignore) {
-        fr.setAttribute('src', fr.getAttribute('src'));
+      const targetUrl = buildFrameUrl(tabKey, fr.dataset.src || fr.getAttribute('src'));
+      if (fr.getAttribute('src') !== targetUrl) {
+        fr.setAttribute('src', targetUrl);
+      } else {
+        try { fr.contentWindow.location.reload(); } catch (ignore) {
+          fr.setAttribute('src', targetUrl);
+        }
       }
     }
   }
@@ -2335,7 +2386,7 @@
     showToast(`✅ 「${targetCat.label}」へ ${createdCount} 件登録しました！${alsoShopping ? '（買い物リストにも追加）' : ''}`);
   }
 
-  function init() {
+  async function init() {
     applyPlatformClasses();
     setupBackGuard();
     if ('serviceWorker' in navigator) {
@@ -2354,8 +2405,9 @@
       }
     });
 
+    const hasSavedCfg = await hydrateHubConfigFromIdb();
     const cfg = loadHubConfig();
-    const isFirstLaunch = !localStorage.getItem(HUB_CFG_KEY);
+    const isFirstLaunch = !hasSavedCfg;
 
     if (isFirstLaunch) {
       applyHubTheme(cfg.theme);
@@ -2669,12 +2721,25 @@
       maybeShowWelcomeSplash(true, { photos: editingSplashPhotos.slice(), message: draftMsg });
     });
 
-    document.getElementById('hubOwnerSelect').addEventListener('change', (e) => {
+    document.getElementById('hubOwnerSelect').addEventListener('change', async (e) => {
       const who = e.target.value === 'saya' ? 'saya' : 'yuto';
-      loadSplashFieldsIntoSettings(who);
+      const cur = loadHubConfig();
+      const sp = getSplashPrefsForOwner(cur, who);
+      const nextCfg = Object.assign({}, cur, {
+        owner: who,
+        splashEnabled: sp.splashEnabled,
+        splashShowToday: sp.splashShowToday,
+        splashDurationMs: sp.splashDurationMs,
+        splashMessage: sp.splashMessage
+      });
+      syncConfigToAllProdApps(nextCfg);
+      await loadSplashFieldsIntoSettings(who);
       const kSet = loadKakeiSettingsObj(who);
       const budgetInp = document.getElementById('hubMonthlyBudgetInput');
       if (budgetInp) budgetInp.value = kSet.monthlyBudget || '';
+      reloadLoadedFrames();
+      await refreshHomeDashboard(true, true);
+      showToast(`👤 利用者を「${who === 'saya' ? 'さや' : 'ゆうと'}」に切り替えました`);
     });
 
     document.getElementById('hubThemeSelect').addEventListener('change', (e) => {

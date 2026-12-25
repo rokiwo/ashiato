@@ -2711,6 +2711,10 @@ details.kf-details[open] summary::after {
 
   const __HUB_OWNER__ = (function () {
     try {
+      const qOwner = new URLSearchParams(window.location.search).get('owner');
+      if (qOwner === 'saya' || qOwner === 'yuto') return qOwner;
+    } catch (e) {}
+    try {
       const c = JSON.parse(localStorage.getItem('ashiato_hub_config_v1') || '{}');
       return c && c.owner === 'saya' ? 'saya' : 'yuto';
     } catch (e) { return 'yuto'; }

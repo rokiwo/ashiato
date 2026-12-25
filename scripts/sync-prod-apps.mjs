@@ -10,7 +10,7 @@ const SRC_RECEIPT = path.join(userHome, '.gemini', 'antigravity', 'scratch', 're
 const SRC_KAKEIBO = path.join(userHome, 'OneDrive', 'デスクトップ', 'kakeiflow');
 const SRC_PAIRCAL = path.join(userHome, 'OneDrive', 'デスクトップ', 'futari-calendar');
 
-const PROD_APP_VERSION = 'v8.0.0';
+const PROD_APP_VERSION = 'v8.0.1';
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -171,6 +171,10 @@ function mustReplace(txt, target, replacement, label) {
     'kakeiflow_store_data'
   ];`,
       `  const __HUB_OWNER__ = (function () {
+    try {
+      const qOwner = new URLSearchParams(window.location.search).get('owner');
+      if (qOwner === 'saya' || qOwner === 'yuto') return qOwner;
+    } catch (e) {}
     try {
       const c = JSON.parse(localStorage.getItem('ashiato_hub_config_v1') || '{}');
       return c && c.owner === 'saya' ? 'saya' : 'yuto';

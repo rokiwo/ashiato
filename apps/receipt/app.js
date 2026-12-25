@@ -276,6 +276,11 @@
 
   // --- Config ---
   function loadConfig() {
+    let urlOwner = '';
+    try {
+      const q = new URLSearchParams(window.location.search).get('owner');
+      if (q === 'saya' || q === 'yuto') urlOwner = q;
+    } catch (ignore) {}
     try {
       const raw = localStorage.getItem(STORAGE_KEY_CFG);
       if (raw) {
@@ -283,11 +288,11 @@
         return {
           apiUrl: String(parsed.apiUrl || DEFAULT_API_URL).trim(),
           passcode: String(parsed.passcode || DEFAULT_PASSCODE).trim(),
-          owner: String(parsed.owner || 'yuto').trim()
+          owner: urlOwner || String(parsed.owner || 'yuto').trim()
         };
       }
     } catch (ignore) {}
-    return { apiUrl: DEFAULT_API_URL, passcode: DEFAULT_PASSCODE, owner: 'yuto' };
+    return { apiUrl: DEFAULT_API_URL, passcode: DEFAULT_PASSCODE, owner: urlOwner || 'yuto' };
   }
 
   function ownerDisplayName(owner) {
