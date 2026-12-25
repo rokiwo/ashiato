@@ -10,7 +10,7 @@ const SRC_RECEIPT = path.join(userHome, '.gemini', 'antigravity', 'scratch', 're
 const SRC_KAKEIBO = path.join(userHome, 'OneDrive', 'デスクトップ', 'kakeiflow');
 const SRC_PAIRCAL = path.join(userHome, 'OneDrive', 'デスクトップ', 'futari-calendar');
 
-const PROD_APP_VERSION = 'v8.0.3';
+const PROD_APP_VERSION = 'v8.0.4';
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -223,9 +223,21 @@ function mustReplace(txt, target, replacement, label) {
 
     outTxt = mustReplace(
       outTxt,
+      `        profileMode: rawStore.profileMode || 'personal',
+        migrations: Object.assign({}, rawStore.migrations || {})
+      };`,
+      `        profileMode: rawStore.profileMode || 'personal',
+        _savedAt: Number(rawStore._savedAt) || 0,
+        migrations: Object.assign({}, rawStore.migrations || {})
+      };`,
+      'kakeibo preserve _savedAt in loadAndInitializeStore'
+    );
+
+    outTxt = mustReplace(
+      outTxt,
       `    saveStore(store, st);`,
-      `    if (rawStore) saveStore(store, st);`,
-      'kakeibo loadAndInitializeStore saveStore guard'
+      `    /* IDB-first boot reconciles IndexedDB vs localStorage before saving, so stale LS can never overwrite IDB */`,
+      'kakeibo loadAndInitializeStore no-early-overwrite'
     );
 
     outTxt = mustReplace(
@@ -245,19 +257,21 @@ function mustReplace(txt, target, replacement, label) {
     }
   }`,
       `  function saveStore(store, storage) {
-    if (typeof window !== 'undefined') window.__ASHIATO_KAKEI_STORE__ = store;
-    mirrorToIndexedDB(IDB_STORE_KEY, store);
+    const stamped = Object.assign({}, store, { _savedAt: Date.now() });
+    if (typeof window !== 'undefined') window.__ASHIATO_KAKEI_STORE__ = stamped;
+    mirrorToIndexedDB(IDB_STORE_KEY, stamped);
     const st = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
     if (!st) return true;
     try {
-      const json = JSON.stringify(store);
+      const json = JSON.stringify(stamped);
       st.setItem(STORE_KEY_PRIMARY, json);
     } catch (e) {
-      // localStorage 5MB quota full: IndexedDB mirror is already saved safely
+      // localStorage 5MB quota full: remove stale LS copy so it can NEVER overwrite newer IndexedDB on next reload!
+      try { st.removeItem(STORE_KEY_PRIMARY); } catch (e2) {}
     }
     return true;
   }`,
-      'kakeibo saveStore IDB-first'
+      'kakeibo saveStore IDB-first with stale-LS guard'
     );
 
     // Hub-embed JS hooks
@@ -519,16 +533,39 @@ function mustReplace(txt, target, replacement, label) {
         }
       }).catch(function () {});
     }`,
-      `    if (!starterMode && !res.hadExistingData && typeof StoreAPI.tryRecoverFromIndexedDB === 'function') {
+      `    // ALWAYS reconcile IndexedDB vs localStorage on boot so newer IndexedDB NEVER gets overwritten or hidden!
+    if (!starterMode && typeof StoreAPI.tryRecoverFromIndexedDB === 'function') {
       StoreAPI.tryRecoverFromIndexedDB().then(function (idbStore) {
-        if (idbStore && Array.isArray(idbStore.accounts) && idbStore.accounts.length > 0) {
-          const recovered = StoreAPI.normalizeImportedStore(idbStore, CardBilling.todayYMD());
+        const hasIdb = Boolean(idbStore && Array.isArray(idbStore.accounts) && idbStore.accounts.length > 0);
+        const idbTs = hasIdb ? (Number(idbStore._savedAt) || 0) : 0;
+        const lsTs = res.hadExistingData ? (Number(res.store && res.store._savedAt) || 0) : 0;
+        const idbTxLen = hasIdb && Array.isArray(idbStore.transactions) ? idbStore.transactions.length : 0;
+        const lsTxLen = res.hadExistingData && Array.isArray(res.store && res.store.transactions) ? res.store.transactions.length : 0;
+        const preferIdb = hasIdb && (!res.hadExistingData || idbTs >= lsTs || (idbTs === 0 && lsTs === 0 && idbTxLen >= lsTxLen));
+        if (preferIdb) {
+          const todayStr = CardBilling.todayYMD();
+          let recovered = StoreAPI.normalizeImportedStore(idbStore, todayStr);
+          const recRes = StoreAPI.runMonthlyRecurringRules(recovered, todayStr);
+          recovered = recRes.store;
+          const cardRes = CardBilling.processCardWithdrawals(recovered, todayStr);
+          recovered = cardRes.store;
+          recovered._savedAt = idbTs || Date.now();
+          state.store = recovered;
           window.__ASHIATO_KAKEI_STORE__ = recovered;
-          commitStore(recovered);
+          if (recRes.executedCount > 0 || cardRes.settlements.length > 0) {
+            StoreAPI.saveStore(recovered);
+          }
+          render();
+          if (IS_HUB_EMBED) {
+            try { window.parent.postMessage({ type: 'life-hub:kakeibo-updated' }, '*'); } catch (e) {}
+          }
+        } else if (res.hadExistingData) {
+          // localStorage was strictly newer (e.g. first migration into IDB): sync into IDB safely
+          StoreAPI.saveStore(state.store);
         }
       }).catch(function () {});
     }`,
-      'kakeibo silent IDB recovery'
+      'kakeibo always-reconcile IDB-first boot'
     );
 
     return outTxt;

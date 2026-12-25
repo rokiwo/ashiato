@@ -52,6 +52,20 @@
     return 'kakeiflow_secure_settings_permanent_' + (owner === 'saya' ? 'saya' : 'yuto');
   }
 
+  async function writeKakeiStoreSafely(ownerKey, storeObj) {
+    const who = ownerKey === 'saya' ? 'saya' : 'yuto';
+    const stamped = Object.assign({}, storeObj, { _savedAt: Date.now() });
+    const okIdb = await writeIdbKey('KakeiFlowBackupDB', 'kv', kakeiboIdbKeyForOwner(who), stamped);
+    const lsKey = kakeiboLsKeyForOwner(who);
+    try {
+      localStorage.setItem(lsKey, JSON.stringify(stamped));
+    } catch (ignore) {
+      // 5MB上限で保存できない場合は古いLSキャッシュを削除し、次回起動時に古いLSでIDBを上書きしないよう完全防止
+      try { localStorage.removeItem(lsKey); } catch (e2) {}
+    }
+    return okIdb;
+  }
+
   /**
    * 買い物項目追加（ホーム／レシピ／チラシ）→ 裏でGoogle ToDo（買い物リスト）にも即時追加（#5修正）
    */
@@ -369,8 +383,7 @@
         }
       }
       if (legacyStore && Array.isArray(legacyStore.accounts)) {
-        // IndexedDBへ安全保存（localStorageの5MB枠を圧迫しない）
-        await writeIdbKey('KakeiFlowBackupDB', 'kv', kakeiboIdbKeyForOwner(who), legacyStore);
+        await writeKakeiStoreSafely(who, legacyStore);
         migratedStore = true;
       }
     }
@@ -1172,8 +1185,7 @@
 
     if (executedCount > 0) {
       const nextStore = Object.assign({}, kStore, { accounts, transactions, recurringRules: nextRules });
-      await writeIdbKey('KakeiFlowBackupDB', 'kv', kakeiboIdbKeyForOwner(owner), nextStore);
-      safeSetLs(kakeiboLsKeyForOwner(owner), JSON.stringify(nextStore));
+      await writeKakeiStoreSafely(owner, nextStore);
       return nextStore;
     }
     return kStore;
@@ -2953,7 +2965,7 @@
               restoredParts.push('共通＆GAS設定');
             }
             if (parsed.kakeiboStore && Array.isArray(parsed.kakeiboStore.accounts)) {
-              await writeIdbKey('KakeiFlowBackupDB', 'kv', kakeiboIdbKeyForOwner(targetOwner), parsed.kakeiboStore);
+              await writeKakeiStoreSafely(targetOwner, parsed.kakeiboStore);
               restoredParts.push(`家計簿(${targetOwner === 'saya' ? 'さや' : 'ゆうと'})`);
             }
             if (parsed.kakeiboSettings && typeof parsed.kakeiboSettings === 'object') {
@@ -2981,7 +2993,7 @@
           ) {
             const targetOwner = getActiveOwnerKey();
             const kStoreObj = Array.isArray(parsed.accounts) ? parsed : parsed.store;
-            await writeIdbKey('KakeiFlowBackupDB', 'kv', kakeiboIdbKeyForOwner(targetOwner), kStoreObj);
+            await writeKakeiStoreSafely(targetOwner, kStoreObj);
             restoredParts.push(`家計簿(${targetOwner === 'saya' ? 'さや' : 'ゆうと'})`);
             if (parsed.settings && typeof parsed.settings === 'object') {
               saveKakeiSettingsObj(parsed.settings, targetOwner);

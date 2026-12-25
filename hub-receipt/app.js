@@ -257,10 +257,13 @@
       const owner = getActiveOwnerKey();
       store.accounts = accounts;
       store.transactions = addedTxs.concat(store.transactions);
-      await writeIdbKey('KakeiFlowBackupDB', 'kv', 'latest_store_' + owner, store);
+      const stamped = Object.assign({}, store, { _savedAt: Date.now() });
+      await writeIdbKey('KakeiFlowBackupDB', 'kv', 'latest_store_' + owner, stamped);
       try {
-        localStorage.setItem('kakeiflow_store_data_permanent_' + owner, JSON.stringify(store));
-      } catch (ignore) {}
+        localStorage.setItem('kakeiflow_store_data_permanent_' + owner, JSON.stringify(stamped));
+      } catch (ignore) {
+        try { localStorage.removeItem('kakeiflow_store_data_permanent_' + owner); } catch (e2) {}
+      }
     }
 
     return { applied: addedTxs.length, txIds: addedTxs.map((t) => t.id) };
