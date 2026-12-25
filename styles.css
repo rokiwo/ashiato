@@ -1950,7 +1950,23 @@ html.is-ios textarea {
   font-size: 16px !important;
 }
 
-/* iPhone用：縦UIをコンパクトに最適化（二重セーフエリアを排除し1画面に気持ちよく収める） */
+/* iPhone用：上部ノッチ・Dynamic Island・ステータスバーのタップ不可領域を避けて全画面を安全に下げつつ、中身はコンパクトに収める */
+html.is-ios body {
+  padding-top: max(calc(env(safe-area-inset-top, 0px) + 18px), 24px);
+}
+
+html.is-ios.is-standalone body {
+  padding-top: max(calc(env(safe-area-inset-top, 0px) + 16px), 52px);
+}
+
+html.is-ios .hub-modal-bg {
+  padding-top: max(calc(env(safe-area-inset-top, 0px) + 22px), 28px);
+}
+
+html.is-ios.is-standalone .hub-modal-bg {
+  padding-top: max(calc(env(safe-area-inset-top, 0px) + 20px), 56px);
+}
+
 html.is-ios .home-sticky-top {
   padding-top: 0;
 }
