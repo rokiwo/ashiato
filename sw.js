@@ -1,10 +1,10 @@
-const CACHE_NAME = 'ashiato-v8.0.17';
+const CACHE_NAME = 'ashiato-v8.0.18';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=8.0.17',
-  './app.js?v=8.0.17',
-  './manifest.json?v=8.0.17',
+  './styles.css?v=8.0.18',
+  './app.js?v=8.0.18',
+  './manifest.json?v=8.0.18',
   './icon-192.png',
   './icon-512.png',
   './icon-maskable-512.png',
@@ -13,7 +13,11 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(CACHE_NAME)
+      .then((c) => Promise.all(ASSETS.map((u) => fetch(u, { cache: 'no-store' }).then((r) => c.put(u, r)).catch(() => {}))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -26,8 +30,10 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || e.request.url.includes('script.google.com') || e.request.url.includes('api.github.com')) return;
+  const isDoc = e.request.mode === 'navigate' || e.request.destination === 'document' || e.request.url.endsWith('/index.html');
+  const netReq = isDoc ? new Request(e.request, { cache: 'no-store' }) : e.request;
   e.respondWith(
-    fetch(e.request)
+    fetch(netReq)
       .then((res) => {
         const copy = res.clone();
         caches.open(CACHE_NAME).then((c) => c.put(e.request, copy));

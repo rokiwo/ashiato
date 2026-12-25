@@ -2859,7 +2859,41 @@
     applyPlatformClasses();
     setupBackGuard();
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      let swRefreshing = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (swRefreshing) return;
+        swRefreshing = true;
+        window.location.reload();
+      });
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+        reg.update().catch(() => {});
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') reg.update().catch(() => {});
+        });
+      }).catch(() => {});
+    }
+
+    // バージョンバッジ（右上）タップでキャッシュを消して即最新版へ強制更新
+    const verPill = document.querySelector('.ver-pill');
+    if (verPill) {
+      verPill.style.cursor = 'pointer';
+      verPill.title = 'タップで最新バージョンへ強制更新';
+      verPill.addEventListener('click', async () => {
+        showToast('🔄 最新バージョンを確認・更新中...');
+        try {
+          if ('caches' in window) {
+            const ks = await caches.keys();
+            await Promise.all(ks.map((k) => caches.delete(k)));
+          }
+          if ('serviceWorker' in navigator) {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(regs.map((r) => r.update().catch(() => {})));
+          }
+        } catch (ignore) {}
+        const u = new URL(window.location.href);
+        u.searchParams.set('_u', String(Date.now()));
+        window.location.replace(u.toString());
+      });
     }
 
     ['paircal', 'receipt', 'kakeibo', 'recipe'].forEach((key) => {
