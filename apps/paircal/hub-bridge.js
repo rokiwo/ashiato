@@ -270,6 +270,7 @@
   function findBtnByTitleIncludes(substr) {
     const btns = document.querySelectorAll('button[title]');
     for (const b of btns) {
+      if (b.closest('#hubPcTopIcons, #hubPcQuickStrip, #hubPcMoreMenu')) continue;
       if ((b.getAttribute('title') || '').includes(substr)) return b;
     }
     return null;
@@ -416,13 +417,16 @@
         // 検索ボタン
         const searchBtn = document.createElement('button');
         searchBtn.type = 'button';
+        searchBtn.id = 'hubPcSearchBtn';
         searchBtn.className = 'hub-pc-ico-btn';
         searchBtn.title = '検索';
-        searchBtn.setAttribute('aria-label', '検索');
+        searchBtn.setAttribute('aria-label', '予定を検索');
         searchBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
         searchBtn.addEventListener('click', () => {
-          const nativeSearch = document.querySelector('button[aria-label="検索"]') || findBtnByTitleIncludes('キーワード検索');
-          if (nativeSearch) nativeSearch.click();
+          const nativeSearch =
+            findBtnByTitleIncludes('キーワード検索') ||
+            document.querySelector('[data-hub-collapse-row="1"] button[aria-label="検索"]');
+          if (nativeSearch && nativeSearch !== searchBtn) nativeSearch.click();
         });
 
         // マス目/リスト切替ボタン
