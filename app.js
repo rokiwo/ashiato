@@ -1019,13 +1019,12 @@
           const metaParts = [];
           if (it.date) metaParts.push(`📅 ${Number(it.date.slice(5, 7))}/${Number(it.date.slice(8, 10))}買う`);
           if (it.place) metaParts.push(`📍 ${it.place}`);
-          metaParts.push(`${it.createdBy}`);
           return `
             <div class="hub-check-row" data-shop-id="${escapeHtml(it.id)}">
               <button type="button" class="hub-check-box" data-shop-toggle="1" aria-label="購入済みにする"></button>
               <div class="hub-check-body">
                 <div class="hub-check-title">${escapeHtml(it.title)}</div>
-                <div class="hub-check-meta">${escapeHtml(metaParts.join(' ／ '))}</div>
+                ${metaParts.length > 0 ? `<div class="hub-check-meta">${escapeHtml(metaParts.join(' ／ '))}</div>` : ''}
               </div>
               <button type="button" class="hub-check-del" data-shop-del="1" title="削除" aria-label="削除">✕</button>
             </div>
@@ -3609,7 +3608,7 @@
           const payload = {
             format: 'ashiato_full_backup_v1',
             appName: 'あしあと',
-            version: 'v8.0.20',
+            version: 'v8.0.21',
             exportedAt: new Date().toISOString(),
             owner: who,
             hubConfig: cur,
@@ -3767,17 +3766,17 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.0.20',
+        url: './gas/ashiato_main_gas.gs?v=8.0.21',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.0.20',
+        url: './gas/paircal_sync_gas.gs?v=8.0.21',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.0.20',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.0.21',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       }
