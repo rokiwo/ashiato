@@ -2,10 +2,31 @@
   'use strict';
   if (window.self === window.top) return;
 
-  // Hub統合スタイルを注入（二重ボトムバー解消・ヘッダー2段化・6週目フル表示）
+  // 親ハブから指定された端末モード（auto / ios / android）を反映
+  (function applyEmbedOsClass() {
+    try {
+      const qOs = new URLSearchParams(window.location.search).get('os');
+      const lsOs = localStorage.getItem('ashiato_device_os_pref_v1') || 'auto';
+      const pref = (qOs === 'ios' || qOs === 'android') ? qOs : lsOs;
+      const ua = navigator.userAgent || '';
+      const autoIos = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const isIos = pref === 'ios' ? true : pref === 'android' ? false : autoIos;
+      document.documentElement.classList.toggle('is-ios', isIos);
+      document.documentElement.classList.toggle('is-android', !isIos);
+    } catch (ignore) {}
+  })();
+
+  // Hub統合スタイルを注入（二重ボトムバー解消・横スクロール完全防止・ヘッダー2段化・6週目フル表示）
   const style = document.createElement('style');
   style.id = 'hub-paircal-embed-style';
   style.textContent = `
+    /* 0. 横空白・横スクロールを100%封鎖 */
+    html, body, #root, header.pc-header-glass, main {
+      max-width: 100% !important;
+      overflow-x: clip !important;
+      overscroll-behavior-x: none !important;
+    }
+
     /* 1. ペアカレ下部の4ボタン浮遊ドックを画面外へ隠す（クリックAPIは維持） */
     nav.fixed.z-30 {
       position: fixed !important;
@@ -50,24 +71,29 @@
       display: none !important;
     }
 
-    /* 4. ヘッダー右側の統合コンパクトツールバー */
+    /* 4. ヘッダー右側の統合コンパクトツールバー（狭いスマホでも絶対に横はみ出しさせない） */
+    header.pc-header-glass > div > div:first-child {
+      min-width: 0 !important;
+      gap: 4px !important;
+    }
     #hubPcToolbar {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
+      gap: 4px;
       flex-shrink: 0;
+      max-width: 100%;
     }
     .hub-pc-pill-btn {
       display: inline-flex;
       align-items: center;
-      gap: 3px;
-      height: 30px;
-      padding: 0 8px;
+      gap: 2px;
+      height: 28px;
+      padding: 0 7px;
       border-radius: 999px;
       border: 1px solid #C7D2FE;
       background: #EEF2FF;
       color: #3730A3;
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 800;
       cursor: pointer;
       white-space: nowrap;
@@ -87,9 +113,9 @@
       color: #FFFFFF;
     }
     .hub-pc-ico-btn {
-      width: 30px;
-      height: 30px;
-      border-radius: 10px;
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
       border: 1px solid #E2E8F0;
       background: #FFFFFF;
       color: #334155;
@@ -98,7 +124,18 @@
       justify-content: center;
       cursor: pointer;
       padding: 0;
+      flex-shrink: 0;
       box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    @media (max-width: 365px) {
+      .hub-pc-pill-btn {
+        padding: 0 6px;
+        font-size: 10px;
+      }
+      .hub-pc-ico-btn {
+        width: 26px;
+        height: 26px;
+      }
     }
     .hub-pc-ico-btn:active {
       transform: scale(0.92);

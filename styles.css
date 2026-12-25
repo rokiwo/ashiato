@@ -1661,12 +1661,26 @@ body {
 }
 
 /* =========================================================
- * 🏷️ チラシ特売タップ選択登録モーダル
+ * 🏷️ チラシ特売タップ選択登録モーダル（下部フッター常時固定）
  * ========================================================= */
+.hub-modal-flyer {
+  display: flex;
+  flex-direction: column;
+  max-height: 90dvh;
+  overflow: hidden;
+  padding-bottom: 14px;
+}
+
 .flyer-step {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.flyer-step-select {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .flyer-paste-btn {
@@ -1746,12 +1760,24 @@ body {
 }
 
 .flyer-item-list {
+  flex: 1 1 auto;
+  min-height: 120px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: 44dvh;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding-right: 2px;
+}
+
+.flyer-sticky-footer {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #E2E8F0;
+  background: #FFFFFF;
 }
 
 .flyer-date-group {
@@ -1865,24 +1891,46 @@ body {
 }
 
 /* =========================================================
- * iPhone (iOS) / Android 個別最適化
+ * iPhone (iOS) / Android 個別最適化（自動判定＋設定から手動選択可）
  * ========================================================= */
+html, body {
+  max-width: 100%;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+}
+
 html.is-ios input:not([type="checkbox"]):not([type="radio"]),
 html.is-ios select,
 html.is-ios textarea {
   font-size: 16px !important;
 }
 
-html.is-ios.is-standalone .home-header-sticky {
+html.is-ios .home-sticky-top {
+  padding-top: calc(8px + env(safe-area-inset-top, 0px));
+}
+
+html.is-ios.is-standalone .home-sticky-top {
   padding-top: calc(10px + env(safe-area-inset-top, 20px));
 }
 
 html.is-ios .hub-nav {
-  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(10px + env(safe-area-inset-bottom, 12px));
+}
+
+html.is-ios .hub-modal {
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 8px));
+}
+
+html.is-android .home-sticky-top {
+  padding-top: 8px;
 }
 
 html.is-android .hub-nav {
-  padding-bottom: calc(8px + env(safe-area-inset-bottom, 4px));
+  padding-bottom: calc(10px + env(safe-area-inset-bottom, 6px));
+}
+
+html.is-android .hub-modal {
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 6px));
 }
 
 /* 初回利用者選択モーダル（あしあとオンボーディング） */

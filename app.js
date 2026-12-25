@@ -18,12 +18,30 @@
   let paircalStoreCacheAt = 0;
   const debouncedReloadTimers = {};
 
-  // iPhone / Android / PWAスタンドアロン自動判定（OS別UI最適化用）
-  function applyPlatformClasses() {
+  const DEVICE_OS_KEY = 'ashiato_device_os_pref_v1';
+
+  function getDeviceOsPref() {
     try {
-      const ua = navigator.userAgent || '';
-      const isIos = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-      const isAndroid = /Android/i.test(ua);
+      const v = localStorage.getItem(DEVICE_OS_KEY);
+      if (v === 'ios' || v === 'android' || v === 'auto') return v;
+    } catch (ignore) {}
+    return 'auto';
+  }
+
+  function resolveEffectiveOs(prefOverride) {
+    const pref = prefOverride || getDeviceOsPref();
+    if (pref === 'ios' || pref === 'android') return pref;
+    const ua = navigator.userAgent || '';
+    const autoIos = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    return autoIos ? 'ios' : 'android';
+  }
+
+  // iPhone / Android / PWAスタンドアロン判定（自動判定＋ユーザー手動選択対応）
+  function applyPlatformClasses(prefOverride) {
+    try {
+      const eff = resolveEffectiveOs(prefOverride);
+      const isIos = eff === 'ios';
+      const isAndroid = eff === 'android';
       const isStandalone = Boolean(
         (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
         window.navigator.standalone === true
@@ -1723,11 +1741,12 @@
 
   function buildFrameUrl(tabKey, baseSrc) {
     if (!baseSrc) return '';
+    const params = [`os=${encodeURIComponent(resolveEffectiveOs())}`];
     if (tabKey === 'kakeibo' || tabKey === 'receipt') {
-      const sep = baseSrc.includes('?') ? '&' : '?';
-      return `${baseSrc}${sep}owner=${encodeURIComponent(getActiveOwnerKey())}`;
+      params.push(`owner=${encodeURIComponent(getActiveOwnerKey())}`);
     }
-    return baseSrc;
+    const sep = baseSrc.includes('?') ? '&' : '?';
+    return `${baseSrc}${sep}${params.join('&')}`;
   }
 
   function switchTab(tabKey, opts = {}) {
@@ -1957,6 +1976,8 @@
     const kSet = loadKakeiSettingsObj();
 
     document.getElementById('hubOwnerSelect').value = cur.owner;
+    const osSel = document.getElementById('hubDeviceOsSelect');
+    if (osSel) osSel.value = getDeviceOsPref();
     document.getElementById('hubThemeSelect').value = cur.theme;
     document.getElementById('hubGasUrlInput').value = cur.gasUrl;
     document.getElementById('hubPasscodeInput').value = cur.passcode;
@@ -2773,6 +2794,18 @@
       await refreshHomeDashboard(true, true);
       showToast(`👤 利用者を「${who === 'saya' ? 'さや' : 'ゆうと'}」に切り替えました`);
     });
+
+    const osSelEl = document.getElementById('hubDeviceOsSelect');
+    if (osSelEl) {
+      osSelEl.addEventListener('change', (e) => {
+        const val = ['auto', 'ios', 'android'].includes(e.target.value) ? e.target.value : 'auto';
+        safeSetLs(DEVICE_OS_KEY, val);
+        applyPlatformClasses(val);
+        reloadLoadedFrames();
+        const label = val === 'ios' ? '🍎 iPhone最適化' : val === 'android' ? '🤖 Android最適化' : '✨ 自動判定';
+        showToast(`📱 端末UIを「${label}」に切り替えました`);
+      });
+    }
 
     document.getElementById('hubThemeSelect').addEventListener('change', (e) => {
       applyHubTheme(e.target.value);

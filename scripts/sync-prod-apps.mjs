@@ -10,7 +10,7 @@ const SRC_RECEIPT = path.join(userHome, '.gemini', 'antigravity', 'scratch', 're
 const SRC_KAKEIBO = path.join(userHome, 'OneDrive', 'デスクトップ', 'kakeiflow');
 const SRC_PAIRCAL = path.join(userHome, 'OneDrive', 'デスクトップ', 'futari-calendar');
 
-const PROD_APP_VERSION = 'v8.0.5';
+const PROD_APP_VERSION = 'v8.0.6';
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -54,7 +54,17 @@ function mustReplace(txt, target, replacement, label) {
   ensureDir(out);
 
   const hubEmbedCss = `
-/* Hub統合埋め込みモード（二重ボトムバー廃止・上部固定セグメント・余裕ある余白） */
+/* Hub統合埋め込みモード（二重ボトムバー廃止・上部固定セグメント・余裕ある余白・横スクロール完全防止） */
+html, body {
+  max-width: 100%;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+}
+html.is-ios input:not([type="checkbox"]):not([type="radio"]),
+html.is-ios select,
+html.is-ios textarea {
+  font-size: 16px !important;
+}
 .kf-shell.kf-hub-embed {
   max-width: 100%;
   padding-bottom: 52px;
@@ -171,6 +181,16 @@ function mustReplace(txt, target, replacement, label) {
     'kakeiflow_store_data'
   ];`,
       `  const __HUB_OWNER__ = (function () {
+    try {
+      const qOs = new URLSearchParams(window.location.search).get('os');
+      const lsOs = localStorage.getItem('ashiato_device_os_pref_v1') || 'auto';
+      const pref = (qOs === 'ios' || qOs === 'android') ? qOs : lsOs;
+      const ua = navigator.userAgent || '';
+      const autoIos = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const isIos = pref === 'ios' ? true : pref === 'android' ? false : autoIos;
+      document.documentElement.classList.toggle('is-ios', isIos);
+      document.documentElement.classList.toggle('is-android', !isIos);
+    } catch (e) {}
     try {
       const qOwner = new URLSearchParams(window.location.search).get('owner');
       if (qOwner === 'saya' || qOwner === 'yuto') return qOwner;
