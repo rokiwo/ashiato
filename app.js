@@ -2507,13 +2507,13 @@
     if (commitBtn) {
       commitBtn.disabled = anyCount === 0;
       if (calCount > 0 && shopCount > 0) {
-        commitBtn.textContent = `✅ カレンダー ${calCount}件・買い物 ${shopCount}品 を登録`;
+        commitBtn.textContent = `📝 登録内容を確認・編集（予定${calCount}件・買物${shopCount}品） ›`;
       } else if (calCount > 0) {
-        commitBtn.textContent = `✅ カレンダーへ ${calCount}件 を登録`;
+        commitBtn.textContent = `📝 登録内容を確認・編集（予定${calCount}件） ›`;
       } else if (shopCount > 0) {
-        commitBtn.textContent = `✅ 買い物リストへ ${shopCount}品 を登録`;
+        commitBtn.textContent = `📝 登録内容を確認・編集（買物${shopCount}品） ›`;
       } else {
-        commitBtn.textContent = '✅ 登録したい内容をタップして選んでください';
+        commitBtn.textContent = '📝 登録したい内容をタップして選んでください';
       }
     }
 
@@ -2545,12 +2545,22 @@
     `).join('');
   }
 
+  let flyerDraft = {
+    selVal: 'cat_super_halows',
+    storePlaceName: 'ハローズ',
+    calDrafts: [],
+    shopDrafts: []
+  };
+
   function openFlyerModal() {
     const modal = document.getElementById('hubFlyerModal');
     if (!modal) return;
     flyerState = { storeName: 'ハローズ', items: [] };
+    flyerDraft = { selVal: 'cat_super_halows', storePlaceName: 'ハローズ', calDrafts: [], shopDrafts: [] };
     document.getElementById('hubFlyerPasteStep').hidden = false;
     document.getElementById('hubFlyerSelectStep').hidden = true;
+    const revStep = document.getElementById('hubFlyerReviewStep');
+    if (revStep) revStep.hidden = true;
     document.getElementById('hubFlyerTextarea').value = '';
     modal.hidden = false;
   }
@@ -2565,23 +2575,183 @@
     await populateFlyerStoreSelect(parsed.storeName);
     document.getElementById('hubFlyerPasteStep').hidden = true;
     document.getElementById('hubFlyerSelectStep').hidden = false;
+    const revStep = document.getElementById('hubFlyerReviewStep');
+    if (revStep) revStep.hidden = true;
     renderFlyerSelectList();
     showToast(`🏷️ ${parsed.items.length}件の候補を展開しました！登録したい内容をタップしてください`);
   }
 
-  async function commitSelectedFlyerItems() {
+  function renderFlyerReviewList() {
+    const listEl = document.getElementById('hubFlyerReviewList');
+    const sumEl = document.getElementById('hubFlyerReviewSummary');
+    const finalBtn = document.getElementById('hubFlyerFinalCommitBtn');
+    if (!listEl) return;
+
+    const cLen = flyerDraft.calDrafts.length;
+    const sLen = flyerDraft.shopDrafts.length;
+    if (sumEl) sumEl.textContent = `📝 予定 ${cLen}件 ／ 🛒 買物 ${sLen}品`;
+    if (finalBtn) {
+      finalBtn.disabled = cLen + sLen === 0;
+      if (cLen > 0 && sLen > 0) {
+        finalBtn.textContent = `✅ 確定して登録（予定${cLen}件・買物${sLen}品）`;
+      } else if (cLen > 0) {
+        finalBtn.textContent = `✅ 確定してカレンダーへ ${cLen}件登録`;
+      } else if (sLen > 0) {
+        finalBtn.textContent = `✅ 確定して買い物リストへ ${sLen}品登録`;
+      } else {
+        finalBtn.textContent = '登録する項目がありません';
+      }
+    }
+
+    const blocks = [];
+    if (cLen > 0) {
+      blocks.push(`<div class="flyer-review-sec-title">📅 カレンダー予定（${cLen}件・${escapeHtml(flyerDraft.storePlaceName)}特売）</div>`);
+      flyerDraft.calDrafts.forEach((cd, idx) => {
+        blocks.push(`
+          <div class="flyer-review-card" data-rev-cal-idx="${idx}">
+            <div class="flyer-review-top">
+              <div style="flex:1;min-width:0;">
+                <label class="flyer-review-lbl">登録日</label>
+                <input type="date" class="flyer-review-input" data-rev-cal-field="date" value="${escapeHtml(cd.date)}" />
+              </div>
+              <button type="button" class="flyer-review-del" data-rev-cal-del="${idx}" title="この予定を外す" aria-label="外す">✕</button>
+            </div>
+            <div>
+              <label class="flyer-review-lbl">予定タイトル</label>
+              <input type="text" class="flyer-review-input" data-rev-cal-field="title" value="${escapeHtml(cd.title)}" placeholder="特売タイトル" />
+            </div>
+            <div>
+              <label class="flyer-review-lbl">メモ（価格・期間など）</label>
+              <textarea class="flyer-review-ta" data-rev-cal-field="memo" rows="2">${escapeHtml(cd.memo)}</textarea>
+            </div>
+          </div>
+        `);
+      });
+    }
+
+    if (sLen > 0) {
+      blocks.push(`<div class="flyer-review-sec-title">🛒 共有買い物リスト（${sLen}品）</div>`);
+      flyerDraft.shopDrafts.forEach((sd, idx) => {
+        blocks.push(`
+          <div class="flyer-review-card is-shop" data-rev-shop-idx="${idx}">
+            <div class="flyer-review-top">
+              <div style="flex:1;min-width:0;">
+                <label class="flyer-review-lbl">買う品名</label>
+                <input type="text" class="flyer-review-input" data-rev-shop-field="title" value="${escapeHtml(sd.title)}" placeholder="例: じゃがいも" />
+              </div>
+              <button type="button" class="flyer-review-del" data-rev-shop-del="${idx}" title="この品を外す" aria-label="外す">✕</button>
+            </div>
+            <div class="flyer-review-grid2">
+              <div>
+                <label class="flyer-review-lbl">買う日（空欄＝日付なし）</label>
+                <input type="date" class="flyer-review-input" data-rev-shop-field="date" value="${escapeHtml(sd.date)}" />
+              </div>
+              <div>
+                <label class="flyer-review-lbl">買う場所</label>
+                <input type="text" class="flyer-review-input" data-rev-shop-field="place" value="${escapeHtml(sd.place)}" placeholder="例: ハローズ" />
+              </div>
+            </div>
+          </div>
+        `);
+      });
+    }
+
+    if (blocks.length === 0) {
+      blocks.push('<div class="dash-muted" style="padding:18px 8px;text-align:center;">登録対象がすべて外されました。「← 戻る」から選び直せます。</div>');
+    }
+
+    listEl.innerHTML = blocks.join('');
+  }
+
+  async function openFlyerReviewStep() {
     const calPicked = flyerState.items.filter((it) => it.addCal);
     const shopPicked = flyerState.items.filter((it) => it.addShop);
     if (calPicked.length === 0 && shopPicked.length === 0) return;
 
     const selVal = document.getElementById('hubFlyerStoreSelect').value || 'cat_super_halows';
     const groupByDate = document.getElementById('hubFlyerGroupByDateChk').checked;
+    const pStore = await ensurePaircalStore();
+    let storePlaceName = flyerState.storeName || 'ハローズ';
+    if (selVal.startsWith('__new__:')) {
+      storePlaceName = selVal.slice('__new__:'.length).trim() || 'スーパー';
+    } else {
+      const matchedCat = (pStore.categories || []).find((c) => c && c.id === selVal);
+      if (matchedCat) {
+        storePlaceName = String(
+          matchedCat.supermarketName ||
+          matchedCat.shortLabel ||
+          String(matchedCat.label || '').replace(/特売$/, '') ||
+          storePlaceName
+        ).trim();
+      }
+    }
 
+    const calDrafts = [];
+    if (calPicked.length > 0) {
+      if (groupByDate) {
+        const byDay = new Map();
+        calPicked.forEach((it) => {
+          const k = it.date;
+          if (!byDay.has(k)) byDay.set(k, { date: it.date, items: [] });
+          byDay.get(k).items.push(it);
+        });
+        Array.from(byDay.values())
+          .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+          .forEach((grp) => {
+            const titleParts = grp.items.map((x) => {
+              const shortPrice = x.priceNote ? x.priceNote.replace(/[（(][^）)]*[）)]/g, '').trim() : '';
+              return shortPrice && shortPrice.length <= 10 ? `${x.name}(${shortPrice})` : x.name;
+            });
+            const memo = grp.items.map((x) => {
+              const extra = [x.priceNote, x.rangeNote].filter(Boolean).join(' / ');
+              return `・${x.name}${extra ? '：' + extra : ''}`;
+            }).join('\n');
+            calDrafts.push({
+              date: grp.date,
+              title: titleParts.join('・'),
+              memo
+            });
+          });
+      } else {
+        calPicked
+          .slice()
+          .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+          .forEach((it) => {
+            const shortPrice = it.priceNote ? it.priceNote.replace(/[（(][^）)]*[）)]/g, '').trim() : '';
+            calDrafts.push({
+              date: it.date,
+              title: shortPrice && shortPrice.length <= 12 ? `${it.name} ${shortPrice}` : it.name,
+              memo: [it.priceNote, it.rangeNote].filter(Boolean).join(' / ')
+            });
+          });
+      }
+    }
+
+    const shopDrafts = shopPicked
+      .slice()
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+      .map((it) => ({
+        title: it.name,
+        date: it.date,
+        place: storePlaceName
+      }));
+
+    flyerDraft = { selVal, storePlaceName, calDrafts, shopDrafts };
+    document.getElementById('hubFlyerSelectStep').hidden = true;
+    document.getElementById('hubFlyerReviewStep').hidden = false;
+    renderFlyerReviewList();
+  }
+
+  async function commitSelectedFlyerItems() {
+    const calDrafts = (flyerDraft.calDrafts || []).filter((c) => String(c.title || '').trim());
+    const shopDrafts = (flyerDraft.shopDrafts || []).filter((s) => String(s.title || '').trim());
+    if (calDrafts.length === 0 && shopDrafts.length === 0) return;
+
+    const selVal = flyerDraft.selVal || 'cat_super_halows';
     const cfg = loadHubConfig();
     const myPid = getActivePartnerId(cfg);
     let createdCount = 0;
-    let targetCatLabel = 'ハローズ特売';
-    let storePlaceName = flyerState.storeName || 'ハローズ';
+    let storePlaceName = flyerDraft.storePlaceName || 'ハローズ';
 
     const pStore = await ensurePaircalStore();
     if (!Array.isArray(pStore.categories) || pStore.categories.length === 0) {
@@ -2594,8 +2764,7 @@
 
     let targetCat = null;
     if (selVal.startsWith('__new__:')) {
-      const newStoreName = selVal.slice('__new__:'.length).trim() || 'スーパー';
-      storePlaceName = newStoreName;
+      const newStoreName = selVal.slice('__new__:'.length).trim() || storePlaceName || 'スーパー';
       targetCat = {
         id: 'cat_super_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
         label: newStoreName + '特売',
@@ -2610,7 +2779,7 @@
         supermarketName: newStoreName,
         supermarketAliases: []
       };
-      if (calPicked.length > 0) {
+      if (calDrafts.length > 0) {
         pStore.categories.push(targetCat);
         pStore.categoriesUpdatedAt = new Date().toISOString();
       }
@@ -2631,94 +2800,46 @@
           supermarketName: 'ハローズ',
           supermarketAliases: ['はろーず', 'HALOWS', 'ハローズ特売']
         };
-        if (calPicked.length > 0) {
+        if (calDrafts.length > 0) {
           pStore.categories.push(targetCat);
           pStore.categoriesUpdatedAt = new Date().toISOString();
         }
       }
-      storePlaceName = String(
-        targetCat.supermarketName ||
-        targetCat.shortLabel ||
-        String(targetCat.label || '').replace(/特売$/, '') ||
-        flyerState.storeName ||
-        'ハローズ'
-      ).trim();
     }
-    targetCatLabel = (targetCat && targetCat.label) || (storePlaceName + '特売');
+    const targetCatLabel = (targetCat && targetCat.label) || (storePlaceName + '特売');
 
-    if (calPicked.length > 0) {
+    if (calDrafts.length > 0) {
       const nowIso = new Date().toISOString();
-      if (groupByDate) {
-        const byDay = new Map();
-        calPicked.forEach((it) => {
-          const k = it.date;
-          if (!byDay.has(k)) byDay.set(k, { date: it.date, items: [] });
-          byDay.get(k).items.push(it);
-        });
-        byDay.forEach((grp) => {
-          const titleParts = grp.items.map((x) => {
-            const shortPrice = x.priceNote ? x.priceNote.replace(/[（(][^）)]*[）)]/g, '').trim() : '';
-            return shortPrice && shortPrice.length <= 10 ? `${x.name}(${shortPrice})` : x.name;
-          });
-          const title = titleParts.join('・');
-          const memo = grp.items.map((x) => {
-            const extra = [x.priceNote, x.rangeNote].filter(Boolean).join(' / ');
-            return `・${x.name}${extra ? '：' + extra : ''}`;
-          }).join('\n');
-          const evId = 'flyer_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-          pStore.events[evId] = {
-            id: evId,
-            date: grp.date,
-            title,
-            categoryId: targetCat.id,
-            color: targetCat.accentColor || '#F97316',
-            isAllDay: true,
-            memo,
-            isTask: false,
-            isShoppingItem: false,
-            notifyTarget: 'both',
-            googleCalSynced: false,
-            createdBy: myPid,
-            createdAt: nowIso,
-            updatedAt: nowIso
-          };
-          createdCount++;
-        });
-      } else {
-        calPicked.forEach((it) => {
-          const shortPrice = it.priceNote ? it.priceNote.replace(/[（(][^）)]*[）)]/g, '').trim() : '';
-          const title = shortPrice && shortPrice.length <= 12 ? `${it.name} ${shortPrice}` : it.name;
-          const memo = [it.priceNote, it.rangeNote].filter(Boolean).join(' / ');
-          const evId = 'flyer_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-          pStore.events[evId] = {
-            id: evId,
-            date: it.date,
-            title,
-            categoryId: targetCat.id,
-            color: targetCat.accentColor || '#F97316',
-            isAllDay: true,
-            memo,
-            isTask: false,
-            isShoppingItem: false,
-            notifyTarget: 'both',
-            googleCalSynced: false,
-            createdBy: myPid,
-            createdAt: nowIso,
-            updatedAt: nowIso
-          };
-          createdCount++;
-        });
-      }
-
+      calDrafts.forEach((cd) => {
+        const evId = 'flyer_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+        pStore.events[evId] = {
+          id: evId,
+          date: cd.date || todayYmd(),
+          title: String(cd.title || '').trim(),
+          categoryId: targetCat.id,
+          color: targetCat.accentColor || '#F97316',
+          isAllDay: true,
+          memo: String(cd.memo || '').trim(),
+          isTask: false,
+          isShoppingItem: false,
+          notifyTarget: 'both',
+          googleCalSynced: false,
+          createdBy: myPid,
+          createdAt: nowIso,
+          updatedAt: nowIso
+        };
+        createdCount++;
+      });
       await savePaircalStore(pStore);
     }
 
     let addedShopCount = 0;
-    for (const it of shopPicked) {
-      await handleHomeAddShopping(it.name, {
-        date: it.date,
-        hasDate: true,
-        place: storePlaceName,
+    for (const sd of shopDrafts) {
+      const buyDate = String(sd.date || '').trim();
+      await handleHomeAddShopping(String(sd.title || '').trim(), {
+        date: buyDate,
+        hasDate: Boolean(buyDate),
+        place: String(sd.place || '').trim(),
         silent: true,
         silentDup: true
       });
@@ -2902,10 +3023,63 @@
       flyerRepasteBtn.addEventListener('click', () => {
         document.getElementById('hubFlyerPasteStep').hidden = false;
         document.getElementById('hubFlyerSelectStep').hidden = true;
+        document.getElementById('hubFlyerReviewStep').hidden = true;
       });
     }
     const flyerCommitBtn = document.getElementById('hubFlyerCommitBtn');
-    if (flyerCommitBtn) flyerCommitBtn.addEventListener('click', commitSelectedFlyerItems);
+    if (flyerCommitBtn) flyerCommitBtn.addEventListener('click', openFlyerReviewStep);
+
+    const backToSelect = () => {
+      document.getElementById('hubFlyerReviewStep').hidden = true;
+      document.getElementById('hubFlyerSelectStep').hidden = false;
+    };
+    const flyerBackTopBtn = document.getElementById('hubFlyerBackTopBtn');
+    if (flyerBackTopBtn) flyerBackTopBtn.addEventListener('click', backToSelect);
+    const flyerBackToSelectBtn = document.getElementById('hubFlyerBackToSelectBtn');
+    if (flyerBackToSelectBtn) flyerBackToSelectBtn.addEventListener('click', backToSelect);
+
+    const flyerReviewList = document.getElementById('hubFlyerReviewList');
+    if (flyerReviewList) {
+      flyerReviewList.addEventListener('input', (e) => {
+        const el = e.target;
+        const calCard = el.closest('[data-rev-cal-idx]');
+        if (calCard && el.dataset.revCalField) {
+          const idx = Number(calCard.dataset.revCalIdx);
+          if (flyerDraft.calDrafts[idx]) {
+            flyerDraft.calDrafts[idx][el.dataset.revCalField] = el.value;
+          }
+          return;
+        }
+        const shopCard = el.closest('[data-rev-shop-idx]');
+        if (shopCard && el.dataset.revShopField) {
+          const idx = Number(shopCard.dataset.revShopIdx);
+          if (flyerDraft.shopDrafts[idx]) {
+            flyerDraft.shopDrafts[idx][el.dataset.revShopField] = el.value;
+          }
+        }
+      });
+      flyerReviewList.addEventListener('click', (e) => {
+        const calDel = e.target.closest('[data-rev-cal-del]');
+        if (calDel) {
+          const idx = Number(calDel.dataset.revCalDel);
+          if (!Number.isNaN(idx)) {
+            flyerDraft.calDrafts.splice(idx, 1);
+            renderFlyerReviewList();
+          }
+          return;
+        }
+        const shopDel = e.target.closest('[data-rev-shop-del]');
+        if (shopDel) {
+          const idx = Number(shopDel.dataset.revShopDel);
+          if (!Number.isNaN(idx)) {
+            flyerDraft.shopDrafts.splice(idx, 1);
+            renderFlyerReviewList();
+          }
+        }
+      });
+    }
+    const flyerFinalCommitBtn = document.getElementById('hubFlyerFinalCommitBtn');
+    if (flyerFinalCommitBtn) flyerFinalCommitBtn.addEventListener('click', commitSelectedFlyerItems);
 
     const dashShoppingCard = document.getElementById('dashShoppingCard');
     if (dashShoppingCard) dashShoppingCard.addEventListener('click', () => switchHomeSubTab('shopping'));

@@ -1935,6 +1935,93 @@ body {
   cursor: not-allowed;
 }
 
+/* チラシ Step 3：登録前確認・編集カード */
+.flyer-review-sec-title {
+  font-size: 12px;
+  font-weight: 900;
+  color: #334155;
+  padding: 4px 2px 2px;
+  border-bottom: 1.5px solid #E2E8F0;
+  margin-top: 2px;
+}
+
+.flyer-review-card {
+  background: #FFFFFF;
+  border: 1.5px solid #FED7AA;
+  border-radius: 14px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.flyer-review-card.is-shop {
+  border-color: #A7F3D0;
+  background: #F0FDF4;
+}
+
+.flyer-review-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.flyer-review-grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.flyer-review-lbl {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #64748B;
+  margin-bottom: 2px;
+}
+
+.flyer-review-input,
+.flyer-review-ta {
+  width: 100%;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  border-radius: 9px;
+  padding: 6px 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #0F172A;
+  font-family: inherit;
+}
+
+.flyer-review-ta {
+  resize: vertical;
+  min-height: 42px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.flyer-review-del {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid #FECACA;
+  background: #FEF2F2;
+  color: #DC2626;
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.flyer-review-footer-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
 /* =========================================================
  * iPhone (iOS) / Android 個別最適化（自動判定＋設定から手動選択可）
  * ========================================================= */
