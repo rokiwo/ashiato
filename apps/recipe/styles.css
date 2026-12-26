@@ -2466,8 +2466,8 @@ html.hub-embed .main-content {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: 6px;
+  padding: 6px 8px;
   margin-bottom: 6px;
   border-radius: 10px;
   background: #FFF7ED;
@@ -2475,6 +2475,34 @@ html.hub-embed .main-content {
   color: #9A3412;
   font-size: 0.78rem;
   font-weight: 800;
+}
+
+.meal-selected-label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meal-selected-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.meal-selected-open {
+  border: 1px solid #10B981;
+  background: #ECFDF5;
+  color: #047857;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
 }
 
 .meal-selected-clear {

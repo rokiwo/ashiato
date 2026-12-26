@@ -3,7 +3,7 @@
 
   const STORAGE_KEY_CFG = 'receipt_hub_v1_config';
   const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyY3xqAnhJdvk9gd8Tf1ZU36cp_764ChF9tW7ZGlg8jK5a6y8-9Ssi4EcfB5UfA_dfBCQ/exec';
-  const DEFAULT_PASSCODE = 'fridge2026';
+  const DEFAULT_PASSCODE = 'yutosaya';
   const MAX_IMAGES = 5;
 
   const KAKEIBO_CATEGORIES = [

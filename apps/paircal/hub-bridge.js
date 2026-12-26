@@ -5,7 +5,7 @@
   // アプリ全体のパスワード1本化：あしあと経由時はペアカレの別合言葉モーダルを出さず自動認証
   try {
     if (!localStorage.getItem('futarical_shared_keyword_v1')) {
-      localStorage.setItem('futarical_shared_keyword_v1', 'ゆうとさや');
+      localStorage.setItem('futarical_shared_keyword_v1', 'yutosaya');
     }
     localStorage.removeItem('futarical_pass_hash_v1');
   } catch (ignore) {}

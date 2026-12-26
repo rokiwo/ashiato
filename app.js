@@ -5,7 +5,7 @@
   const LEGACY_MIGRATION_FLAG = 'ashiato_prod_kakei_migrated_owner_v1';
   const CAT_MIGRATED_FLAG = 'ashiato_prod_cat_migrated_v8';
   const DEFAULT_PROD_GAS_URL = 'https://script.google.com/macros/s/AKfycbyY3xqAnhJdvk9gd8Tf1ZU36cp_764ChF9tW7ZGlg8jK5a6y8-9Ssi4EcfB5UfA_dfBCQ/exec';
-  const DEFAULT_PROD_PASS = 'fridge2026';
+  const DEFAULT_PROD_PASS = 'yutosaya';
   const DEFAULT_SPLASH_MSG = '今日も一日お疲れ様💕';
   const GAS_REFRESH_COOLDOWN_MS = 10000;
 
@@ -308,10 +308,12 @@
           saya: normalizeProfile(rawProfiles.saya, owner === 'saya' ? legacyPrefs : defaultSplashPrefs())
         };
         const activeSp = splashProfiles[owner];
+        const rawPass = String(p.passcode || defaults.passcode).trim();
+        const normalizedPass = (!rawPass || rawPass === 'fridge2026' || rawPass === 'ゆうとさや') ? DEFAULT_PROD_PASS : rawPass;
         activeHubConfigCache = {
           owner,
           gasUrl: String(p.gasUrl || defaults.gasUrl).trim(),
-          passcode: String(p.passcode || defaults.passcode).trim(),
+          passcode: normalizedPass,
           theme: ['emerald', 'indigo', 'rose', 'amber'].includes(p.theme) ? p.theme : defaults.theme,
           splashEnabled: activeSp.splashEnabled,
           splashShowToday: activeSp.splashShowToday,
@@ -446,9 +448,9 @@
     // ペアカレのアクティブパートナーも利用者に同期
     safeSetLs('futarical_active_partner_v1', getActivePartnerId(cfg));
 
-    // アプリ全体のパスワード1本化：あしあと共通パスコードがあればペアカレ側の別合言葉入力を不要化
+    // アプリ全体のパスワード1本化：あしあと共通パスコード（yutosaya）でペアカレ側の別合言葉入力を不要化
     if (!localStorage.getItem('futarical_shared_keyword_v1')) {
-      safeSetLs('futarical_shared_keyword_v1', 'ゆうとさや');
+      safeSetLs('futarical_shared_keyword_v1', 'yutosaya');
     }
     try { localStorage.removeItem('futarical_pass_hash_v1'); } catch (ignore) {}
     try {
@@ -2064,11 +2066,18 @@
     }
   }
 
-  // ペアカレを裏で起動し、iframe丸ごとリロードせず5msでインメモリ反映＋Google/Gist即時同期
+  // ペアカレ・レシピを裏で先読み起動し、タブ切替時の待ち時間・再読込感をゼロに近づける
   function warmStartPaircalInBackground() {
     const fr = document.getElementById('frame-paircal');
     if (fr && !fr.getAttribute('src') && fr.dataset.src) {
       fr.setAttribute('src', buildFrameUrl('paircal', fr.dataset.src));
+    }
+  }
+
+  function warmStartRecipeInBackground() {
+    const fr = document.getElementById('frame-recipe');
+    if (fr && !fr.getAttribute('src') && fr.dataset.src) {
+      fr.setAttribute('src', buildFrameUrl('recipe', fr.dataset.src));
     }
   }
 
@@ -3005,7 +3014,10 @@
             updateGreeting(initCfg);
             maybeShowWelcomeSplash(false);
             refreshHomeDashboard(true, true);
-            setTimeout(warmStartPaircalInBackground, 150);
+            setTimeout(() => {
+              warmStartPaircalInBackground();
+              setTimeout(warmStartRecipeInBackground, 250);
+            }, 150);
             showToast(`🐾 ${chosen === 'saya' ? 'さや' : 'ゆうと'}として「あしあと」を開始しました！`);
           });
         });
@@ -3018,6 +3030,7 @@
       refreshHomeDashboard(true, true);
       setTimeout(() => {
         warmStartPaircalInBackground();
+        setTimeout(warmStartRecipeInBackground, 250);
         void repairExistingFlyerAndShoppingDataOnce();
       }, 150);
     }
@@ -3608,7 +3621,7 @@
           const payload = {
             format: 'ashiato_full_backup_v1',
             appName: 'あしあと',
-            version: 'v8.0.22',
+            version: 'v8.0.23',
             exportedAt: new Date().toISOString(),
             owner: who,
             hubConfig: cur,
@@ -3766,17 +3779,17 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.0.22',
+        url: './gas/ashiato_main_gas.gs?v=8.0.23',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.0.22',
+        url: './gas/paircal_sync_gas.gs?v=8.0.23',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.0.22',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.0.23',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       }

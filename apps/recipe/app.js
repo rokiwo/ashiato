@@ -15,7 +15,7 @@
   };
 
   const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyY3xqAnhJdvk9gd8Tf1ZU36cp_764ChF9tW7ZGlg8jK5a6y8-9Ssi4EcfB5UfA_dfBCQ/exec';
-  const DEFAULT_PASSCODE = 'fridge2026';
+  const DEFAULT_PASSCODE = 'yutosaya';
 
   const GEMINI_ARRANGE_SKILL_PROMPT = [
     'あなたは家族専用の「レシピ作成・余り食材アレンジ・レシピ登録」アシスタントです。',
@@ -307,18 +307,21 @@
   let photoIdbLoadedPromise = null;
 
   // ============================================================
-  // IndexedDB 写真キャッシュ（localStorage 5MB上限を撤廃 → 2回目以降ノータイム表示）
+  // IndexedDB 写真＆状態キャッシュ（localStorage 5MB上限を撤廃 → 2回目以降ノータイム表示＆毎回再読込を完全防止）
   // ============================================================
   function openPhotoIdb() {
     if (photoIdbPromise) return photoIdbPromise;
     photoIdbPromise = new Promise((resolve) => {
       if (!window.indexedDB) { resolve(null); return; }
       try {
-        const req = indexedDB.open('FridgeSyncPhotoDB', 1);
+        const req = indexedDB.open('FridgeSyncPhotoDB', 2);
         req.onupgradeneeded = () => {
           const db = req.result;
           if (!db.objectStoreNames.contains('photos')) {
             db.createObjectStore('photos');
+          }
+          if (!db.objectStoreNames.contains('state')) {
+            db.createObjectStore('state');
           }
         };
         req.onsuccess = () => resolve(req.result);
@@ -328,6 +331,32 @@
       }
     });
     return photoIdbPromise;
+  }
+
+  async function loadStateFromIdb() {
+    const db = await openPhotoIdb();
+    if (!db || !db.objectStoreNames.contains('state')) return null;
+    return await new Promise((resolve) => {
+      try {
+        const tx = db.transaction('state', 'readonly');
+        const req = tx.objectStore('state').get('app_state_v1');
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  async function saveStateToIdb(stObj) {
+    const db = await openPhotoIdb();
+    if (!db || !db.objectStoreNames.contains('state')) return;
+    try {
+      const tx = db.transaction('state', 'readwrite');
+      tx.objectStore('state').put(stObj, 'app_state_v1');
+    } catch {
+      // ignore
+    }
   }
 
   function loadAllPhotosFromIdb() {
@@ -447,10 +476,10 @@
     isHydratingPhotos = true;
     hydrateQueued = false;
     try {
-      // タイムアウト防止のため 5枚ずつ、最大3並列で高速取得（約3倍速）
+      // GAS Drive負荷・レート制限を避けつつ安定高速取得（4枚ずつ×2並列・取りこぼし自動リトライ）
       const chunks = [];
-      for (let i = 0; i < missingIds.length; i += 5) {
-        chunks.push(missingIds.slice(i, i + 5));
+      for (let i = 0; i < missingIds.length; i += 4) {
+        chunks.push(missingIds.slice(i, i + 4));
       }
       const totalMissing = missingIds.length;
       let doneCount = 0;
@@ -458,20 +487,22 @@
 
       const loadChunk = async (chunk) => {
         let chunkOk = false;
-        try {
-          const resp = await apiGet('photos', { ids: chunk.join(',') });
-          const map = (resp && resp.photos) || {};
-          let updated = false;
-          chunk.forEach(fid => {
-            if (map[fid]) {
-              applyPhotoDataToDom(fid, map[fid]);
-              updated = true;
-            }
-          });
-          if (updated) savePhotoCache();
-          chunkOk = true;
-        } catch {
-          chunkOk = false;
+        for (let attempt = 0; attempt < 2 && !chunkOk; attempt++) {
+          try {
+            const resp = await apiGet('photos', { ids: chunk.join(',') });
+            const map = (resp && resp.photos) || {};
+            let updated = false;
+            chunk.forEach(fid => {
+              if (map[fid]) {
+                applyPhotoDataToDom(fid, map[fid]);
+                updated = true;
+              }
+            });
+            if (updated) savePhotoCache();
+            chunkOk = true;
+          } catch {
+            if (attempt === 0) await new Promise(r => setTimeout(r, 450));
+          }
         }
 
         const stillMissing = chunkOk ? chunk.filter(fid => !photoCache[fid]) : chunk;
@@ -490,8 +521,8 @@
         setSyncState('syncing', `写真読み込み中… (${Math.min(doneCount, totalMissing)} / ${totalMissing})`);
       };
 
-      for (let i = 0; i < chunks.length; i += 3) {
-        await Promise.all(chunks.slice(i, i + 3).map(loadChunk));
+      for (let i = 0; i < chunks.length; i += 2) {
+        await Promise.all(chunks.slice(i, i + 2).map(loadChunk));
       }
       setSyncState('idle', '');
     } finally {
@@ -542,8 +573,20 @@
   }
 
   function saveCache() {
+    // 1. 容量制限のない IndexedDB へ完全保存（再起動時の全再読込を完全防止）
+    void saveStateToIdb(state);
+    // 2. localStorage には軽量版（巨大dataUrl除外）を保存し、5MB上限エラーでキャッシュが消える事故を防ぐ
     try {
-      localStorage.setItem(STORAGE_KEYS.CACHE, JSON.stringify(state));
+      const lightRecipes = Array.isArray(state.recipes)
+        ? state.recipes.map(r => {
+            if (r && typeof r.photoUrl === 'string' && r.photoUrl.startsWith('data:image/') && r.photoUrl.length > 8000) {
+              return { ...r, photoUrl: '' };
+            }
+            return r;
+          })
+        : [];
+      const lightState = { ...state, recipes: lightRecipes };
+      localStorage.setItem(STORAGE_KEYS.CACHE, JSON.stringify(lightState));
     } catch {
       // ignore storage quota errors
     }
@@ -903,7 +946,7 @@
     return data;
   }
 
-  const RECIPE_LOCAL_TTL_MS = 30 * 60 * 1000; // 30分以内は端末キャッシュのレシピを即利用
+  const RECIPE_LOCAL_TTL_MS = 6 * 60 * 60 * 1000; // 6時間以内は端末キャッシュのレシピを即利用（手動↻更新で即時再取得可）
 
   async function syncAllFromServer({ silent = false, forceRecipes = false, fetchRecipes = false } = {}) {
     if (!isLiveMode()) {
@@ -969,6 +1012,7 @@
       state.lastSyncedAt = new Date().toISOString();
       saveCache();
       renderAll();
+      void hydrateVisiblePhotos();
 
       const syncedCount = boot.syncResult ? boot.syncResult.updatedCount : 0;
       const autoCreated = (boot.syncResult && Array.isArray(boot.syncResult.autoCreated)) ? boot.syncResult.autoCreated : [];
@@ -3501,8 +3545,11 @@
       if (selRec) {
         chipEl.hidden = false;
         chipEl.innerHTML = `
-          <span>✓ 選択中：${escapeHtml((selRec.emoji || '🍳') + ' ' + selRec.title)}</span>
-          <button type="button" class="meal-selected-clear" id="mealClearSelectedRecipeBtn">✕ 解除</button>
+          <span class="meal-selected-label">✓ ${escapeHtml((selRec.emoji || '🍳') + ' ' + selRec.title)}</span>
+          <div class="meal-selected-btns">
+            <button type="button" class="meal-selected-open" id="mealOpenSelectedRecipeBtn" data-recipe-id="${escapeHtml(selRec.id)}">📖 レシピを開く</button>
+            <button type="button" class="meal-selected-clear" id="mealClearSelectedRecipeBtn">✕ 解除</button>
+          </div>
         `;
       } else {
         chipEl.hidden = true;
@@ -3580,7 +3627,13 @@
     setMealModalStatus(prefill.status || 'planned');
     document.getElementById('mealLogDateInput').value = prefill.date || localTodayYmdStr();
     document.getElementById('mealLogSlotSelect').value = prefill.mealSlot !== undefined ? prefill.mealSlot : '夜';
-    populateMealRecipeSelect(prefill.recipeId || '');
+    let resolvedRecId = prefill.recipeId || '';
+    if (!resolvedRecId && prefill.title) {
+      const normT = normalizeText(prefill.title);
+      const matched = (state.recipes || []).find(r => normalizeText(r.title) === normT);
+      if (matched) resolvedRecId = matched.id;
+    }
+    populateMealRecipeSelect(resolvedRecId);
     document.getElementById('mealLogTitleInput').value = prefill.title || '';
     document.getElementById('mealLogMemoInput').value = prefill.memo || '';
     const delBtn = document.getElementById('mealLogDeleteBtn');
@@ -3915,6 +3968,16 @@
     const mealSelectedChipEl = document.getElementById('mealLogSelectedChip');
     if (mealSelectedChipEl) {
       mealSelectedChipEl.addEventListener('click', (e) => {
+        const openBtn = e.target.closest('#mealOpenSelectedRecipeBtn');
+        if (openBtn) {
+          const rid = openBtn.dataset.recipeId || document.getElementById('mealLogRecipeSelect')?.value || '';
+          const rec = (state.recipes || []).find(r => r.id === rid);
+          if (rec) {
+            closeMealLogModal();
+            openRecipeDetail(rec);
+          }
+          return;
+        }
         if (!e.target.closest('#mealClearSelectedRecipeBtn')) return;
         const selEl = document.getElementById('mealLogRecipeSelect');
         if (selEl) selEl.value = '';
@@ -4573,19 +4636,11 @@
     }
   }
 
-  // 初期化（一部失敗してもUI操作を止めない）
+  // 初期化：IndexedDBからキャッシュ状態＋写真を先に復元してから初回描画（画像のちらつき＆毎回再読込を完全解消）
   try {
     bindEvents();
   } catch (err) {
     setSyncState('error', '初期化エラー(bind): ' + err.message);
-  }
-  try {
-    renderAll();
-  } catch (err) {
-    setSyncState('error', '初期化エラー(render): ' + err.message);
-  }
-  if (IS_HUB_EMBED) {
-    try { window.parent.postMessage({ type: 'life-hub:recipe-ready' }, '*'); } catch {}
   }
   async function prefetchMissingRecipePhotos() {
     if (!isLiveMode() || isHydratingPhotos) return;
@@ -4599,11 +4654,11 @@
     isHydratingPhotos = true;
     try {
       const chunks = [];
-      for (let i = 0; i < allIds.length; i += 5) {
-        chunks.push(allIds.slice(i, i + 5));
+      for (let i = 0; i < allIds.length; i += 4) {
+        chunks.push(allIds.slice(i, i + 4));
       }
-      for (let i = 0; i < chunks.length; i += 3) {
-        await Promise.all(chunks.slice(i, i + 3).map(async (chunk) => {
+      for (let i = 0; i < chunks.length; i += 2) {
+        await Promise.all(chunks.slice(i, i + 2).map(async (chunk) => {
           try {
             const resp = await apiGet('photos', { ids: chunk.join(',') });
             const map = (resp && resp.photos) || {};
@@ -4620,14 +4675,35 @@
     }
   }
 
-  // IndexedDB から全写真をノータイム復元してから不足分だけサーバー取得
-  loadAllPhotosFromIdb().then(() => {
+  (async () => {
+    try {
+      const [idbState] = await Promise.all([loadStateFromIdb(), loadAllPhotosFromIdb()]);
+      if (idbState && typeof idbState === 'object') {
+        const curRecLen = Array.isArray(state.recipes) ? state.recipes.length : 0;
+        const idbRecLen = Array.isArray(idbState.recipes) ? idbState.recipes.length : 0;
+        const curTs = Date.parse(state.lastSyncedAt || '') || 0;
+        const idbTs = Date.parse(idbState.lastSyncedAt || '') || 0;
+        if (idbRecLen > curRecLen || idbTs > curTs) {
+          state = idbState;
+          if (!Array.isArray(state.mealLogs)) state.mealLogs = [];
+        }
+      }
+    } catch {
+      // ignore IDB read errors
+    }
+    try {
+      renderAll();
+    } catch (err) {
+      setSyncState('error', '初期化エラー(render): ' + err.message);
+    }
+    if (IS_HUB_EMBED) {
+      try { window.parent.postMessage({ type: 'life-hub:recipe-ready' }, '*'); } catch {}
+    }
     hydrateVisiblePhotos().then(() => {
-      setTimeout(prefetchMissingRecipePhotos, 800);
+      setTimeout(prefetchMissingRecipePhotos, 600);
     });
-  });
-  // 起動時の1回だけ自動同期（それ以降はユーザーが緑の「↻ 更新」ボタンで任意更新）
-  if (isLiveMode()) {
-    syncAllFromServer({ silent: true });
-  }
+    if (isLiveMode()) {
+      syncAllFromServer({ silent: true });
+    }
+  })();
 })();
