@@ -1009,6 +1009,22 @@
     if (shopMeta) {
       shopMeta.textContent = active.length > 0 ? `未購入 ${active.length}件` : 'すべて購入済み';
     }
+    const todayBuyPreview = document.getElementById('dashTodayBuyPreview');
+    if (todayBuyPreview) {
+      const today = todayYmd();
+      const todayBuy = active.filter((it) => it.date && it.date <= today);
+      if (todayBuy.length > 0) {
+        const names = todayBuy.slice(0, 4).map((x) => x.title).join('・');
+        const extra = todayBuy.length > 4 ? ` 他${todayBuy.length - 4}件` : '';
+        todayBuyPreview.innerHTML = `<span>🛒 今日買う予定：${escapeHtml(names + extra)}</span><span style="flex:0 0 auto;color:#EA580C;font-weight:900;">買い物 ›</span>`;
+        todayBuyPreview.hidden = false;
+        todayBuyPreview.onclick = () => switchHomeSubTab('shopping');
+      } else {
+        todayBuyPreview.hidden = true;
+        todayBuyPreview.onclick = null;
+      }
+    }
+
     if (shopPreview) {
       if (active.length > 0) {
         const names = active.slice(0, 5).map((x) => x.title);
@@ -2950,19 +2966,24 @@
     applyPlatformClasses();
     setupBackGuard();
     if ('serviceWorker' in navigator) {
-      let swRefreshing = false;
+      // 別アプリから戻った瞬間に強制リロードされないよう、自動reloadは廃止。
+      // 新版が検知されたら右上のバージョン表示だけハイライトし、ユーザーのタイミングでタップ更新できるようにする。
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (swRefreshing) return;
-        swRefreshing = true;
-        window.location.reload();
+        const vp = document.querySelector('.ver-pill');
+        if (vp && !vp.classList.contains('has-update')) {
+          vp.classList.add('has-update');
+          vp.title = '新しいバージョンがあります（タップで更新）';
+        }
       });
-      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
-        reg.update().catch(() => {});
-        document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') reg.update().catch(() => {});
-        });
-      }).catch(() => {});
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
     }
+
+    // 別アプリから戻った時はリロードせず、現在の画面のままデータだけを静かに最新化
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && currentTab === 'home') {
+        void refreshHomeDashboard(true, false);
+      }
+    });
 
     // バージョンバッジ（右上）タップでキャッシュを消して即最新版へ強制更新
     const verPill = document.querySelector('.ver-pill');
@@ -3651,7 +3672,7 @@
           const payload = {
             format: 'ashiato_full_backup_v1',
             appName: 'あしあと',
-            version: 'v8.0.26',
+            version: 'v8.0.27',
             exportedAt: new Date().toISOString(),
             owner: who,
             hubConfig: cur,
@@ -3809,17 +3830,17 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.0.26',
+        url: './gas/ashiato_main_gas.gs?v=8.0.27',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.0.26',
+        url: './gas/paircal_sync_gas.gs?v=8.0.27',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.0.26',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.0.27',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       }

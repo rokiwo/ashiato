@@ -53,6 +53,9 @@ html, body {
   background: #FFFFFF;
   color: #0F172A;
   font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Segoe UI", sans-serif;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  touch-action: manipulation;
 }
 
 /* iPhone Dynamic Island / ノッチ見切れ防止：親シェル側で確実に上部セーフエリアを確保 */
@@ -526,6 +529,35 @@ body {
   flex: 1;
   line-height: 1.45;
   word-break: break-word;
+}
+
+.dash-today-buy {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: #FFF7ED;
+  border: 1px solid #FED7AA;
+  font-size: 12px;
+  font-weight: 800;
+  color: #9A3412;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.dash-today-buy > span {
+  min-width: 0;
+  flex: 1;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.ver-pill.has-update {
+  background: #FEF3C7;
+  color: #B45309;
+  border-color: #F59E0B;
 }
 
 .dash-mini-actions {
