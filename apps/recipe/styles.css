@@ -2623,6 +2623,75 @@ html.hub-embed #settingsForm {
   display: none !important;
 }
 
+.detail-mini-btn.danger-btn {
+  border-color: #FECACA;
+  background: #FEF2F2;
+  color: #DC2626;
+}
+
+.load-more-btn {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin-top: 6px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  background: #FFFFFF;
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 800;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.recipe-confirm-bg {
+  z-index: 200;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 18px;
+}
+
+.recipe-confirm-box {
+  width: 100%;
+  max-width: 330px;
+  background: #FFFFFF;
+  border-radius: 18px;
+  padding: 18px 16px 16px;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.25);
+  text-align: center;
+}
+
+.recipe-confirm-ico {
+  font-size: 1.8rem;
+  margin-bottom: 6px;
+}
+
+.recipe-confirm-msg {
+  margin: 0 0 14px;
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+.recipe-confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.btn-danger-solid {
+  border: none;
+  background: #DC2626;
+  color: #FFFFFF;
+  border-radius: 12px;
+  padding: 11px 14px;
+  font-size: 0.86rem;
+  font-weight: 800;
+  font-family: inherit;
+  cursor: pointer;
+}
+
 .meal-empty {
   text-align: center;
   padding: 16px 10px;

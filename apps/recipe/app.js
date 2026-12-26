@@ -219,6 +219,41 @@
   let readyCategory = 'すべて';
   let recipeMoodFilter = 'all'; // 'all' | 'quick' | 'normal' | 'slow'
   let mealFilter = 'all'; // 'all' | 'planned' | 'cooked'
+  let catalogDisplayLimit = 60;
+  let cookedGroupsLimit = 25;
+  let recipeConfirmResolve = null;
+
+  function showRecipeConfirm(message, okLabel = '削除する') {
+    const bg = document.getElementById('recipeConfirmBackdrop');
+    const msgEl = document.getElementById('recipeConfirmMsg');
+    const okBtn = document.getElementById('recipeConfirmOkBtn');
+    const cancelBtn = document.getElementById('recipeConfirmCancelBtn');
+    if (!bg || !msgEl || !okBtn || !cancelBtn) {
+      return Promise.resolve(window.confirm(message));
+    }
+    if (recipeConfirmResolve) {
+      try { recipeConfirmResolve(false); } catch {}
+      recipeConfirmResolve = null;
+    }
+    msgEl.textContent = message;
+    okBtn.textContent = okLabel;
+    bg.hidden = false;
+    return new Promise((resolve) => {
+      recipeConfirmResolve = resolve;
+      const done = (val) => {
+        bg.hidden = true;
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+        bg.onclick = null;
+        const fn = recipeConfirmResolve;
+        recipeConfirmResolve = null;
+        if (fn) fn(val);
+      };
+      okBtn.onclick = () => done(true);
+      cancelBtn.onclick = () => done(false);
+      bg.onclick = (e) => { if (e.target === bg) done(false); };
+    });
+  }
   if (!Array.isArray(state.mealLogs)) state.mealLogs = [];
 
   const RECIPE_MOODS = [
@@ -1913,7 +1948,8 @@
     if (!Array.isArray(state.mealLogs)) return;
     const target = state.mealLogs.find(m => m.id === mealId);
     if (!target) return;
-    if (!window.confirm(`「${target.title}」の記録を消しますか？`)) return;
+    const ok = await showRecipeConfirm(`「${target.title}」の献立記録を削除しますか？`, '削除する');
+    if (!ok) return;
     state.mealLogs = state.mealLogs.filter(m => m.id !== mealId);
     saveCache();
     renderNavCounts();
@@ -1924,6 +1960,36 @@
         await apiPost('deleteMealLog', { id: mealId });
       } catch (err) {
         showToast('削除同期エラー: ' + err.message);
+      }
+    }
+  }
+
+  async function deleteRecipeAction(recipe) {
+    if (!recipe || !recipe.id) return;
+    const ok = await showRecipeConfirm(
+      `レシピ「${recipe.title}」を削除しますか？\n（Googleドライブのレシピフォルダもゴミ箱へ移動します）`,
+      '削除する'
+    );
+    if (!ok) return;
+    const rid = recipe.id;
+    const fid = recipe.photoFileId || '';
+    const folderId = recipe.recipeFolderId || '';
+    state.recipes = (state.recipes || []).filter(r => r && r.id !== rid);
+    if (fid && photoCache[fid]) {
+      delete photoCache[fid];
+    }
+    saveCache();
+    const sheet = document.getElementById('recipeSheetBackdrop');
+    if (sheet) sheet.hidden = true;
+    activeRecipeId = null;
+    updateBodyScrollLock();
+    renderAll();
+    showToast(`🗑️ レシピ「${recipe.title}」を削除しました`);
+    if (isLiveMode()) {
+      try {
+        await apiPost('deleteRecipe', { recipeId: rid, recipeFolderId: folderId });
+      } catch (err) {
+        showToast('ドライブ削除エラー: ' + err.message);
       }
     }
   }
@@ -2410,9 +2476,22 @@
       return;
     }
 
-    filtered
+    const visibleRecipes = q ? filtered : filtered.slice(0, catalogDisplayLimit);
+    visibleRecipes
       .map(evaluateRecipe)
       .forEach(entry => container.appendChild(createRecipeGridCardElement(entry)));
+    if (!q && filtered.length > catalogDisplayLimit) {
+      const remain = filtered.length - catalogDisplayLimit;
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'load-more-btn';
+      moreBtn.textContent = `📖 さらにレシピを表示（残り ${remain}件）`;
+      moreBtn.addEventListener('click', () => {
+        catalogDisplayLimit += 60;
+        renderCatalogTab();
+      });
+      container.appendChild(moreBtn);
+    }
     setTimeout(hydrateVisiblePhotos, 50);
   }
 
@@ -2892,6 +2971,7 @@
             ${currentRecipe.isFavorite ? '❤️ お気に入り' : '🤍 お気に入り'}
           </button>
           <button type="button" class="detail-mini-btn" id="detailEditRecipeBtn">✏️ 編集</button>
+          <button type="button" class="detail-mini-btn danger-btn" id="detailDeleteRecipeBtn">🗑️ 削除</button>
         </div>
       </div>
       ${memoHtml}
@@ -2957,6 +3037,15 @@
         if (typeof window.__openEditRecipeModal === 'function') {
           window.__openEditRecipeModal(latest, false);
         }
+      });
+    }
+
+    // 🗑️レシピ削除（確認ダイアログ付き）
+    const detailDeleteBtn = document.getElementById('detailDeleteRecipeBtn');
+    if (detailDeleteBtn) {
+      detailDeleteBtn.addEventListener('click', () => {
+        const latest = state.recipes.find(r => r.id === currentRecipe.id) || currentRecipe;
+        void deleteRecipeAction(latest);
       });
     }
 
@@ -3795,9 +3884,22 @@
       ? plannedGroups.map(g => buildGroupHtml(g, true)).join('')
       : '<div class="meal-empty">作る予定はまだありません。<br />上のボタンやレシピ詳細から「ここでこれを作る！」と登録できます。</div>';
 
-    cookedList.innerHTML = cookedGroups.length > 0
-      ? cookedGroups.map(g => buildGroupHtml(g, false)).join('')
+    const visibleCookedGroups = q ? cookedGroups : cookedGroups.slice(0, cookedGroupsLimit);
+    const remainCookedGroups = q ? 0 : Math.max(0, cookedGroups.length - cookedGroupsLimit);
+    cookedList.innerHTML = visibleCookedGroups.length > 0
+      ? visibleCookedGroups.map(g => buildGroupHtml(g, false)).join('') +
+        (remainCookedGroups > 0
+          ? `<button type="button" class="load-more-btn" id="loadMoreCookedBtn">📜 さらに過去の履歴を見る（残り ${remainCookedGroups}件）</button>`
+          : '')
       : '<div class="meal-empty">作った料理の履歴はまだありません。<br />レシピの「🍳 作った！」や上のボタンから記録できます。</div>';
+
+    const loadMoreCookedBtn = document.getElementById('loadMoreCookedBtn');
+    if (loadMoreCookedBtn) {
+      loadMoreCookedBtn.addEventListener('click', () => {
+        cookedGroupsLimit += 25;
+        renderMealsTab();
+      });
+    }
 
     void hydrateVisiblePhotos();
   }
@@ -4644,11 +4746,12 @@
   }
   async function prefetchMissingRecipePhotos() {
     if (!isLiveMode() || isHydratingPhotos) return;
+    // レシピが100件以上に増えてもGoogleドライブAPI上限に当たらないよう、起動時先読みは最大12枚までに制限
     const allIds = [...new Set(
       (state.recipes || [])
         .map(r => resolveRecipePhotoInfo(r).gasFileId)
         .filter(fid => fid && !photoCache[fid])
-    )];
+    )].slice(0, 12);
     if (allIds.length === 0) return;
 
     isHydratingPhotos = true;
