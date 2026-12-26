@@ -3888,9 +3888,17 @@ details.kf-details[open] summary::after {
     try {
       const json = JSON.stringify(stamped);
       st.setItem(STORE_KEY_PRIMARY, json);
+      saveAutoBackupSnapshot(stamped, st);
     } catch (e) {
-      // localStorage 5MB quota full: remove stale LS copy so it can NEVER overwrite newer IndexedDB on next reload!
-      try { st.removeItem(STORE_KEY_PRIMARY); } catch (e2) {}
+      // 容量不足時は再取得可能なキャッシュだけを整理して再保存を試みる（本番家計簿LSを安易に消さない）
+      try { st.removeItem('oishikattaFridge.cache.v1'); } catch (e2) {}
+      try { st.removeItem(AUTO_BACKUP_KEY); } catch (e2) {}
+      try {
+        st.setItem(STORE_KEY_PRIMARY, JSON.stringify(stamped));
+      } catch (e3) {
+        // それでもLSに入らない場合のみ古いLSが残らないよう整理（IDBへは保存済み）
+        try { st.removeItem(STORE_KEY_PRIMARY); } catch (e4) {}
+      }
     }
     return true;
   }
@@ -9775,15 +9783,42 @@ details.kf-details[open] summary::after {
     }
 
     // If localStorage was unexpectedly empty on a non-starter visit, check IndexedDB mirror for crash/cache-clear recovery!
-    // ALWAYS reconcile IndexedDB vs localStorage on boot so newer IndexedDB NEVER gets overwritten or hidden!
+    // ALWAYS reconcile IndexedDB vs localStorage safely on boot:
+    // - Never overwrite a live edit made by the user while IDB was opening
+    // - Never roll back to an older IDB snapshot if localStorage has strictly newer _savedAt or newer transactions!
+    const __bootInitialSavedAt = Number(state.store && state.store._savedAt) || 0;
     if (!starterMode && typeof StoreAPI.tryRecoverFromIndexedDB === 'function') {
       StoreAPI.tryRecoverFromIndexedDB().then(function (idbStore) {
+        // If the user already edited & saved after boot started, never clobber live in-memory state!
+        const liveSavedAt = Number(state.store && state.store._savedAt) || 0;
+        if (liveSavedAt > __bootInitialSavedAt) return;
+
         const hasIdb = Boolean(idbStore && Array.isArray(idbStore.accounts) && idbStore.accounts.length > 0);
         const idbTs = hasIdb ? (Number(idbStore._savedAt) || 0) : 0;
         const lsTs = res.hadExistingData ? (Number(res.store && res.store._savedAt) || 0) : 0;
+        const getLatestTxMs = function (stObj) {
+          if (!stObj || !Array.isArray(stObj.transactions)) return 0;
+          let maxMs = 0;
+          for (let i = 0; i < stObj.transactions.length; i++) {
+            const t = stObj.transactions[i];
+            const ms = Date.parse((t && t.createdAt) || '') || 0;
+            if (ms > maxMs) maxMs = ms;
+          }
+          return maxMs;
+        };
+        const idbLatestTxMs = hasIdb ? getLatestTxMs(idbStore) : 0;
+        const lsLatestTxMs = res.hadExistingData ? getLatestTxMs(res.store) : 0;
         const idbTxLen = hasIdb && Array.isArray(idbStore.transactions) ? idbStore.transactions.length : 0;
         const lsTxLen = res.hadExistingData && Array.isArray(res.store && res.store.transactions) ? res.store.transactions.length : 0;
-        const preferIdb = hasIdb && (!res.hadExistingData || idbTs >= lsTs || (idbTs === 0 && lsTs === 0 && idbTxLen >= lsTxLen));
+
+        // Prefer whichever store has the genuinely newest transaction/save timestamp!
+        const idbEffectiveTs = Math.max(idbTs, idbLatestTxMs);
+        const lsEffectiveTs = Math.max(lsTs, lsLatestTxMs);
+        const preferIdb = hasIdb && (
+          !res.hadExistingData ||
+          idbEffectiveTs > lsEffectiveTs ||
+          (idbEffectiveTs === lsEffectiveTs && idbTxLen >= lsTxLen)
+        );
         if (preferIdb) {
           const todayStr = CardBilling.todayYMD();
           let recovered = StoreAPI.normalizeImportedStore(idbStore, todayStr);
@@ -9791,18 +9826,17 @@ details.kf-details[open] summary::after {
           recovered = recRes.store;
           const cardRes = CardBilling.processCardWithdrawals(recovered, todayStr);
           recovered = cardRes.store;
-          recovered._savedAt = idbTs || Date.now();
+          recovered._savedAt = Math.max(idbTs, idbLatestTxMs) || Date.now();
           state.store = recovered;
           window.__ASHIATO_KAKEI_STORE__ = recovered;
-          if (recRes.executedCount > 0 || cardRes.settlements.length > 0) {
-            StoreAPI.saveStore(recovered);
-          }
+          // Mirror recovered store back to LS too so both stay aligned
+          StoreAPI.saveStore(recovered);
           render();
           if (IS_HUB_EMBED) {
             try { window.parent.postMessage({ type: 'life-hub:kakeibo-updated' }, '*'); } catch (e) {}
           }
         } else if (res.hadExistingData) {
-          // localStorage was strictly newer (e.g. first migration into IDB): sync into IDB safely
+          // localStorage was strictly newer (e.g. iOS suspended before async IDB write finished): immediately sync LS -> IDB!
           StoreAPI.saveStore(state.store);
         }
       }).catch(function () {});

@@ -157,12 +157,10 @@
       localStorage.setItem(key, val);
       return true;
     } catch (e) {
-      // localStorage 5MB上限到達時：IndexedDBに退避済みの大容量キャッシュキーだけ整理して再保存
+      // localStorage 5MB上限到達時：再取得可能なキャッシュと旧テストキーのみ整理（本番家計簿データは絶対に消さない！）
       try {
         [
           'oishikattaFridge.cache.v1',
-          'kakeiflow_store_data_permanent_yuto',
-          'kakeiflow_store_data_permanent_saya',
           'TEST_oishikattaFridge.cache.v1',
           'TEST_kakeiflow_store_data_permanent_yuto',
           'TEST_kakeiflow_store_data_permanent_saya'
@@ -3711,7 +3709,7 @@
           const payload = {
             format: 'ashiato_full_backup_v1',
             appName: 'あしあと',
-            version: 'v8.0.30',
+            version: 'v8.1.0',
             exportedAt: new Date().toISOString(),
             owner: who,
             hubConfig: cur,
@@ -3869,17 +3867,17 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.0.30',
+        url: './gas/ashiato_main_gas.gs?v=8.1.0',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.0.30',
+        url: './gas/paircal_sync_gas.gs?v=8.1.0',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.0.30',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.1.0',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       }
