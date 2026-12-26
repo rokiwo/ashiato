@@ -1061,6 +1061,8 @@
     }
 
     if (doneSummary) doneSummary.textContent = `購入済み（${completed.length}件）`;
+    const clearDoneBtn = document.getElementById('homeShopClearDoneBtn');
+    if (clearDoneBtn) clearDoneBtn.hidden = completed.length === 0;
     if (doneList) {
       if (completed.length === 0) {
         doneList.innerHTML = '<div class="dash-muted" style="padding:6px 2px;">購入済みアイテムはまだありません</div>';
@@ -1071,6 +1073,7 @@
             <div class="hub-check-body">
               <div class="hub-check-title">${escapeHtml(it.title)}</div>
             </div>
+            <button type="button" class="hub-check-del" data-shop-del="1" title="削除" aria-label="削除">✕</button>
           </div>
         `).join('');
       }
@@ -1809,6 +1812,29 @@
       await refreshCalendarCard(false);
       notifyPaircalStoreChanged(true);
     }
+  }
+
+  async function handleHomeClearAllDoneShopping() {
+    const pStore = await loadPaircalStore(true);
+    if (!pStore || !pStore.events) return;
+    const targets = Object.values(pStore.events).filter((ev) => ev && !ev.deletedAt && !!ev.isCompleted && isShoppingEvent(ev));
+    if (targets.length === 0) {
+      showToast('購入済みの買い物アイテムはありません');
+      return;
+    }
+    const ok = await showHubConfirm(`購入済みの買い物アイテム ${targets.length} 件をすべて削除しますか？\n（ゆうと・さや両方から消えます）`, 'すべて削除');
+    if (!ok) return;
+    const nowIso = new Date().toISOString();
+    targets.forEach((ev) => {
+      ev.deletedAt = nowIso;
+      ev.googleTaskSynced = false;
+      ev.googleTaskSyncedBy = undefined;
+      ev.updatedAt = nowIso;
+    });
+    await savePaircalStore(pStore);
+    await refreshCalendarCard(false);
+    notifyPaircalStoreChanged(true);
+    showToast(`🗑️ 購入済みの買い物 ${targets.length} 件を削除しました`);
   }
 
   async function handleHomeClearAllUnboughtShopping() {
@@ -3325,6 +3351,13 @@
       });
     }
 
+    const homeShopClearDoneBtn = document.getElementById('homeShopClearDoneBtn');
+    if (homeShopClearDoneBtn) {
+      homeShopClearDoneBtn.addEventListener('click', () => {
+        void handleHomeClearAllDoneShopping();
+      });
+    }
+
     const homeShopClearAllBtn = document.getElementById('homeShopClearAllBtn');
     if (homeShopClearAllBtn) {
       homeShopClearAllBtn.addEventListener('click', () => {
@@ -3678,7 +3711,7 @@
           const payload = {
             format: 'ashiato_full_backup_v1',
             appName: 'あしあと',
-            version: 'v8.0.29',
+            version: 'v8.0.30',
             exportedAt: new Date().toISOString(),
             owner: who,
             hubConfig: cur,
@@ -3836,17 +3869,17 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.0.29',
+        url: './gas/ashiato_main_gas.gs?v=8.0.30',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.0.29',
+        url: './gas/paircal_sync_gas.gs?v=8.0.30',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.0.29',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.0.30',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       }
