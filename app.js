@@ -2636,20 +2636,24 @@
     listEl.innerHTML = Array.from(groups.values()).map((grp) => `
       <div class="flyer-date-group">
         <div class="flyer-date-head">📅 ${escapeHtml(formatFlyerDateLabel(grp.date, grp.rangeNote))}</div>
-        ${grp.items.map((it) => `
+        ${grp.items.map((it) => {
+          const buyDateLbl = it.date ? `${Number(it.date.slice(5, 7))}/${Number(it.date.slice(8, 10))}買う` : '買う';
+          return `
           <div class="flyer-pick-card ${it.addCal ? 'selected' : (it.addShop ? 'shop-only' : '')}">
             <button type="button" class="flyer-pick-main" data-flyer-cal-id="${escapeHtml(it.id)}">
               <span class="flyer-pick-chk">${it.addCal ? '✓' : ''}</span>
               <div class="flyer-pick-body">
                 <div class="flyer-pick-name">${escapeHtml(it.name)}</div>
                 ${it.priceNote ? `<div class="flyer-pick-price">${escapeHtml(it.priceNote)}</div>` : ''}
+                ${it.addShop ? `<div class="flyer-buy-tag">✓ 🛒 ${escapeHtml(buyDateLbl)}（ToDoに追加）</div>` : ''}
               </div>
             </button>
-            <button type="button" class="flyer-shop-pill ${it.addShop ? 'on' : ''}" data-flyer-shop-id="${escapeHtml(it.id)}" title="買い物リストに追加するか切替">
-              <span>🛒</span><span>${it.addShop ? (it.date ? Number(it.date.slice(5, 7)) + '/' + Number(it.date.slice(8, 10)) + '買う' : '買う') : '買い物'}</span>
+            <button type="button" class="flyer-shop-pill ${it.addShop ? 'on' : ''}" data-flyer-shop-id="${escapeHtml(it.id)}" title="${it.addShop ? '買い物リスト追加を取り消す' : '買い物リスト（ToDo）に追加する'}">
+              ${it.addShop ? '<span>✕</span><span>取り消す</span>' : '<span>🛒</span><span>買う</span>'}
             </button>
           </div>
-        `).join('')}
+        `;
+        }).join('')}
       </div>
     `).join('');
   }
@@ -3674,7 +3678,7 @@
           const payload = {
             format: 'ashiato_full_backup_v1',
             appName: 'あしあと',
-            version: 'v8.0.28',
+            version: 'v8.0.29',
             exportedAt: new Date().toISOString(),
             owner: who,
             hubConfig: cur,
@@ -3832,17 +3836,17 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.0.28',
+        url: './gas/ashiato_main_gas.gs?v=8.0.29',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.0.28',
+        url: './gas/paircal_sync_gas.gs?v=8.0.29',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.0.28',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.0.29',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       }
