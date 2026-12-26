@@ -7,12 +7,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="あしあと" />
-  <link rel="manifest" href="./manifest.json?v=8.1.1" />
-  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=8.1.1" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=8.1.1" />
-  <link rel="icon" type="image/png" sizes="64x64" href="./favicon-64.png?v=8.1.1" />
+  <link rel="manifest" href="./manifest.json?v=8.2.0" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=8.2.0" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=8.2.0" />
+  <link rel="icon" type="image/png" sizes="64x64" href="./favicon-64.png?v=8.2.0" />
   <title>あしあと</title>
-  <link rel="stylesheet" href="./styles.css?v=8.1.1" />
+  <link rel="stylesheet" href="./styles.css?v=8.2.0" />
 </head>
 <body>
   <!-- アプリ起動時スプラッシュ（写真＋コメント＋今日の予定・シフト表示） -->
@@ -49,7 +49,7 @@
               <div id="homeUserName" class="home-username">ゆうと 👋</div>
             </div>
             <div class="home-header-actions">
-              <span class="ver-pill" title="あしあと">v8.1.1</span>
+              <span class="ver-pill" title="あしあと">v8.2.0</span>
               <button id="hubManualBtn" class="icon-circle-btn" type="button" title="使い方・説明書" aria-label="使い方・説明書">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
               </button>
@@ -477,6 +477,90 @@
         </div>
       </details>
 
+      <!-- 1.5 ☁️ 個人Googleドライブ自動バックアップ（家計簿＋個人設定） -->
+      <details id="hubPersonalDriveAcc" class="hub-acc">
+        <summary>☁️ 個人Googleドライブ自動バックアップ（家計簿＋個人設定）</summary>
+        <div class="hub-acc-body">
+          <p id="hubPersonalDriveOwnerNote" class="hub-acc-text" style="margin:0 0 8px;padding:8px 10px;border-radius:10px;background:#ECFDF5;color:#065F46;font-weight:700;">
+            🔒 ゆうと専用：家計簿と個人設定（テーマ・予算・起動時設定・端末設定・連携URL）を自分のGoogleドライブへ裏で自動保存します（相手からは見えません）。
+          </p>
+
+          <!-- Step 1: 個人バックアップGASコードのコピー＆保存 -->
+          <div class="hub-gas-card" style="margin-bottom:10px;">
+            <div class="hub-gas-card-head">
+              <strong>① 個人バックアップ用GASコード</strong>
+              <span class="hub-gas-tag">無料・Drive標準</span>
+            </div>
+            <p class="hub-gas-desc">自分のGoogleアカウントの Apps Script に貼ってデプロイします（最新＋過去14日分を自動保管・普段の起動は重くなりません）。</p>
+            <div class="hub-gas-btn-row">
+              <button type="button" class="hub-save-btn hub-gas-btn" data-gas-action="copy" data-gas-kind="personalBackup">📋 GASコードをコピー</button>
+              <button type="button" class="hub-soft-btn hub-gas-btn" data-gas-action="download" data-gas-kind="personalBackup">⬇️ .gs保存</button>
+            </div>
+            <details class="hub-mini-acc" style="margin-top:8px;">
+              <summary>📖 1分でできるGAS作成手順を見る</summary>
+              <ol class="hub-acc-text" style="margin:6px 0 0;padding-left:18px;line-height:1.6;">
+                <li><strong>自分のGoogleアカウント</strong>で <code>script.google.com</code> を開き「新しいプロジェクト」を作成</li>
+                <li>上の「📋 GASコードをコピー」で貼り付けて保存（Ctrl+S / ⌘+S）</li>
+                <li>上部の関数選択で <code>setupAndCheckAuth</code> を選び「▶ 実行」→ Googleドライブへの保存権限を許可</li>
+                <li>右上の「デプロイ」＞「新しいデプロイ」＞種類「ウェブアプリ」＞実行「<strong>自分</strong>」・アクセス「<strong>全員</strong>」</li>
+                <li>発行された <code>/exec</code> URL をすぐ下の欄に貼り付けて「保存＆接続テスト」を押せば完了！</li>
+              </ol>
+            </details>
+          </div>
+
+          <!-- Step 2: URL・フォルダ設定と自動保存 -->
+          <div class="hub-sub-box" style="margin-bottom:10px;">
+            <div class="hub-sub-box-title">② 自分のバックアップGAS URLを貼付</div>
+
+            <div class="hub-field">
+              <label for="hubPersonalDriveGasInput" style="display:flex;justify-content:space-between;align-items:center;">
+                <span>🔗 個人バックアップGAS URL（/exec）</span>
+                <span id="hubPersonalDriveBadge" style="font-size:11px;font-weight:800;color:#D97706;">未設定</span>
+              </label>
+              <input id="hubPersonalDriveGasInput" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" />
+            </div>
+
+            <div class="hub-field">
+              <label for="hubPersonalDriveFolderInput">📁 保存先フォルダ名（またはGoogleドライブフォルダURL / ID）</label>
+              <input id="hubPersonalDriveFolderInput" type="text" placeholder="あしあと_個人バックアップ（空欄で自動作成）" autocomplete="off" />
+              <p class="hub-acc-text" style="margin:4px 0 0;">※指定フォルダがある場合は、ドライブのフォルダURLをそのまま貼ってもOKです。</p>
+            </div>
+
+            <div class="hub-toggle-row" style="margin-top:6px;">
+              <label for="hubPersonalDriveAutoToggle">
+                <strong>変更時に裏で自動バックアップ</strong>
+                <small>家計簿の記帳・予算・個人設定の保存時に自動でドライブへ保存</small>
+              </label>
+              <input id="hubPersonalDriveAutoToggle" type="checkbox" class="hub-switch" checked />
+            </div>
+
+            <div class="hub-gas-btn-row" style="margin-top:8px;">
+              <button id="hubSavePersonalDriveBtn" type="button" class="hub-save-btn hub-gas-btn">💾 保存＆接続テスト</button>
+              <button id="hubRunPersonalDriveBackupBtn" type="button" class="hub-soft-btn hub-gas-btn">☁️ 今すぐ保存</button>
+            </div>
+
+            <div id="hubPersonalDriveStatus" style="margin-top:8px;font-size:12px;font-weight:700;color:#475569;line-height:1.5;">
+              未設定：上のGASをデプロイしてURLを貼ると自動バックアップが始まります。
+            </div>
+          </div>
+
+          <!-- Step 3: ドライブから復元（最新・過去14日分から選択） -->
+          <div class="hub-sub-box">
+            <div class="hub-sub-box-title">③ ドライブから復元（機種変更・データ消失時）</div>
+            <p class="hub-acc-text" style="margin:0 0 8px;">普段の起動時はドライブを読まないため高速です。万一データが消えた時や機種変更時は、ここで最新または過去14日分から選んで復元できます。</p>
+            <div class="hub-field" style="margin-bottom:8px;">
+              <div style="display:flex;gap:6px;align-items:center;">
+                <select id="hubPersonalDriveSnapshotSelect" style="flex:1;min-width:0;">
+                  <option value="">最新バックアップ（自動選択）</option>
+                </select>
+                <button id="hubRefreshPersonalDriveListBtn" type="button" class="hub-soft-btn" style="flex:0 0 auto;padding:9px 10px;font-size:12px;white-space:nowrap;">🔄 履歴取得</button>
+              </div>
+            </div>
+            <button id="hubRestorePersonalDriveBtn" type="button" class="hub-save-btn hub-copy-btn" style="width:100%;">📥 選択したバックアップをこのスマホへ復元</button>
+          </div>
+        </div>
+      </details>
+
       <!-- 2. テーマ・起動時表示（写真・コメント編集） -->
       <details class="hub-acc">
         <summary>🎨 テーマ・起動時表示（写真・コメント）</summary>
@@ -676,7 +760,7 @@
           <div class="hub-gas-card">
             <div class="hub-gas-card-head">
               <strong>① あしあと統合GAS（レシピ・冷蔵庫・レシート）</strong>
-              <span class="hub-gas-tag">v8.1.1</span>
+              <span class="hub-gas-tag">v8.2.0</span>
             </div>
             <p class="hub-gas-desc">冷蔵庫9カテゴリ自動分類・レシート一括解析・買い物完了→在庫自動反映を含む全機能版（<code>ashiato_main_gas.gs</code>）</p>
             <div class="hub-gas-btn-row">
@@ -708,6 +792,18 @@
               <button type="button" class="hub-soft-btn hub-gas-btn" data-gas-action="download" data-gas-kind="skill">⬇️ .md保存</button>
             </div>
           </div>
+
+          <div class="hub-gas-card">
+            <div class="hub-gas-card-head">
+              <strong>④ 個人Googleドライブ自動バックアップGAS</strong>
+              <span class="hub-gas-tag">v8.2.0</span>
+            </div>
+            <p class="hub-gas-desc">自分のGoogleドライブへ家計簿と個人設定を最新＋14日分自動保存する専用コード（<code>ashiato_personal_backup_gas.gs</code>）</p>
+            <div class="hub-gas-btn-row">
+              <button type="button" class="hub-save-btn hub-gas-btn" data-gas-action="copy" data-gas-kind="personalBackup">📋 コピー</button>
+              <button type="button" class="hub-soft-btn hub-gas-btn" data-gas-action="download" data-gas-kind="personalBackup">⬇️ .gs保存</button>
+            </div>
+          </div>
         </div>
       </details>
     </div>
@@ -720,7 +816,7 @@
         <h2>📖 あしあと 使い方・説明書</h2>
         <button id="hubCloseManualBtn" class="hub-close" type="button" aria-label="閉じる">✕</button>
       </div>
-      <p class="hub-manual-lead">知りたい項目をタップして開けます（v8.1.1）</p>
+      <p class="hub-manual-lead">知りたい項目をタップして開けます（v8.2.0）</p>
 
       <details class="hub-acc" open>
         <summary>1. 基本操作と下部ナビ（1段統一）</summary>
@@ -850,6 +946,6 @@
   </div>
 
   <div id="hubToast" class="hub-toast" hidden></div>
-  <script src="./app.js?v=8.1.1"></script>
+  <script src="./app.js?v=8.2.0"></script>
 </body>
 </html>
