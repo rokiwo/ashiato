@@ -9312,21 +9312,37 @@ details.kf-details[open] summary::after {
         toAccountId: fd.get('toAccountId') ? String(fd.get('toAccountId')) : oldTx.toAccountId,
         excludeFromBudget: oldTx.type === 'transfer' ? oldTx.excludeFromBudget : (fd.get('excludeFromBudget') === 'on')
       });
+      const oldCardId = (getAccountById(oldTx.fromAccountId) && getAccountById(oldTx.fromAccountId).type === 'credit_card')
+        ? oldTx.fromAccountId
+        : (oldTx.linkedBankAccountId && getAccountById(oldTx.linkedBankAccountId) && getAccountById(oldTx.linkedBankAccountId).type === 'credit_card' ? oldTx.linkedBankAccountId : '');
+      const newCardId = (getAccountById(newTx.fromAccountId) && getAccountById(newTx.fromAccountId).type === 'credit_card')
+        ? newTx.fromAccountId
+        : (newTx.linkedBankAccountId && getAccountById(newTx.linkedBankAccountId) && getAccountById(newTx.linkedBankAccountId).type === 'credit_card' ? newTx.linkedBankAccountId : '');
+
       let accs = state.store.accounts.slice();
       if (oldTx.appliedToAccounts !== false) {
         accs = StoreAPI.applyTransactionToAccounts(accs, oldTx, -1);
         accs = StoreAPI.applyTransactionToAccounts(accs, newTx, 1);
       }
-      // If editing an ALREADY-SETTLED card expense, also reflect the amount delta on the card's linked bank!
-      if (oldTx.settledCycleKey && safeAmt !== (Number(oldTx.amount) || 0)) {
-        const delta = safeAmt - (Number(oldTx.amount) || 0);
-        const cardId = (getAccountById(oldTx.fromAccountId) && getAccountById(oldTx.fromAccountId).type === 'credit_card')
-          ? oldTx.fromAccountId
-          : (oldTx.linkedBankAccountId && getAccountById(oldTx.linkedBankAccountId) && getAccountById(oldTx.linkedBankAccountId).type === 'credit_card' ? oldTx.linkedBankAccountId : '');
-        const cardObj = cardId ? accs.find(function (a) { return a.id === cardId; }) : null;
-        if (cardObj && cardObj.linkedBankAccountId) {
+      // If editing an ALREADY-SETTLED card expense:
+      // - Same card: apply exact amount delta to linked bank
+      // - Moved AWAY from that card (e.g. クレカ→現金/別口座): refund full old amount to old card's bank & clear settledCycleKey
+      if (oldTx.settledCycleKey && oldCardId) {
+        const oldCardObj = accs.find(function (a) { return a.id === oldCardId; });
+        const oldLinkedBankId = oldCardObj ? oldCardObj.linkedBankAccountId : '';
+        if (newCardId !== oldCardId) {
+          if (oldLinkedBankId) {
+            const refundAmt = Number(oldTx.amount) || 0;
+            accs = accs.map(function (a) {
+              return a.id === oldLinkedBankId ? Object.assign({}, a, { balance: (Number(a.balance) || 0) + refundAmt }) : a;
+            });
+          }
+          delete newTx.settledCycleKey;
+          delete newTx.settledAt;
+        } else if (safeAmt !== (Number(oldTx.amount) || 0) && oldLinkedBankId) {
+          const delta = safeAmt - (Number(oldTx.amount) || 0);
           accs = accs.map(function (a) {
-            return a.id === cardObj.linkedBankAccountId ? Object.assign({}, a, { balance: (Number(a.balance) || 0) - delta }) : a;
+            return a.id === oldLinkedBankId ? Object.assign({}, a, { balance: (Number(a.balance) || 0) - delta }) : a;
           });
         }
       }
