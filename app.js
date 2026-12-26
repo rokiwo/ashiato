@@ -1822,77 +1822,8 @@
    * 2) 既存の未購入買い物タスクをすべてゆうと⇔さや双方向同期へ再紐付け
    */
   async function repairExistingFlyerAndShoppingDataOnce() {
-    const REPAIR_FLAG = 'ashiato_repair_flyer_shop_v8014';
-    if (localStorage.getItem(REPAIR_FLAG)) return;
-    const pStore = await loadPaircalStore(true);
-    if (!pStore || !pStore.events || Object.keys(pStore.events).length === 0) return;
-
-    const nowIso = new Date().toISOString();
-    let fixedSales = 0;
-    let fixedShop = 0;
-
-    // 1. 既存のチラシ・スーパー特売予定の修復（未来期間の日付補正・帯endDate除去・カテゴリ復旧）
-    const flyerHintRe = /ハロカ|ポイント\d*倍|10[%％]OFF|冷凍食品売場|野菜売場|精肉売場|加工食品売場|徳用袋|徳用\s*1ネット|mizkan/i;
-    const evList = Object.values(pStore.events);
-    evList.forEach((ev) => {
-      if (!ev || ev.deletedAt || ev.isTask || isShoppingEvent(ev)) return;
-      const isFlyerOrSuper =
-        String(ev.id || '').startsWith('flyer_') ||
-        String(ev.categoryId || '').startsWith('cat_super_') ||
-        flyerHintRe.test(String(ev.title || '')) ||
-        /期間:\s*\d{1,2}\/\d{1,2}[〜~～]\d{1,2}\/\d{1,2}/.test(String(ev.memo || ''));
-      if (!isFlyerOrSuper) return;
-
-      let touched = false;
-      // カテゴリが shared 等に崩れていた場合、ハローズ特売カテゴリへ復旧
-      if (!String(ev.categoryId || '').startsWith('cat_super_')) {
-        ev.categoryId = 'cat_super_halows';
-        ev.color = '#F97316';
-        touched = true;
-      }
-      // 複数日帯表示（endDate）が残っていたら1日だけへ修正
-      if (ev.endDate && ev.endDate > ev.date) {
-        delete ev.endDate;
-        touched = true;
-      }
-      // メモに「期間: M/D〜M/D」があり開始日が登録日より未来なら正しい開始日へ移動
-      const mRange = String(ev.memo || '').match(/期間:\s*(\d{1,2})\/(\d{1,2})[〜~～](\d{1,2})\/(\d{1,2})/);
-      if (mRange) {
-        const startM = Number(mRange[1]);
-        const startD = Number(mRange[2]);
-        const startYmd = `${inferFlyerYear(startM)}-${pad2(startM)}-${pad2(startD)}`;
-        if (startYmd > String(ev.date || '')) {
-          ev.date = startYmd;
-          touched = true;
-        }
-      }
-      if (touched) {
-        ev.googleCalSynced = false;
-        ev.updatedAt = nowIso;
-        fixedSales++;
-      }
-    });
-
-    // 2. 既存の共有買い物タスクすべてを「ゆうと⇔さや双方向同期」へ再マーク（既に入っているタスクも両方連動させる）
-    evList.forEach((ev) => {
-      if (!ev || ev.deletedAt || !isShoppingEvent(ev)) return;
-      ev.isTask = true;
-      ev.isShoppingItem = true;
-      ev.categoryId = 'shared';
-      ev.privateFor = undefined;
-      ev.notifyTarget = 'both';
-      ev.googleTaskSynced = false;
-      ev.googleTaskSyncedBy = undefined;
-      ev.updatedAt = nowIso;
-      fixedShop++;
-    });
-
-    safeSetLs(REPAIR_FLAG, nowIso);
-    if (fixedSales > 0 || fixedShop > 0) {
-      await savePaircalStore(pStore);
-      await refreshCalendarCard(false);
-      notifyPaircalStoreChanged(false);
-    }
+    // v8.0.14の一括再同期は完了済み。新規端末で再発火してGoogle ToDo重複を起こさないよう無効化。
+    return;
   }
 
   async function handleHomeDeleteShopping(id) {
@@ -2285,6 +2216,7 @@
   }
 
   const DEFAULT_PAIRCAL_GAS_A_URL = 'https://script.google.com/macros/s/AKfycbwx2LGNbsmqB1vJrCfvWXTj8CC4DAkioE4w9G19ccib7Xz9ss6QaSlCIt5gjJXX1Ohl/exec';
+  const DEFAULT_PAIRCAL_GAS_B_URL = 'https://script.google.com/macros/s/AKfycbwNM_QYaOmOyQsvCRbWhI_UnFfE1-aeGhifAkRXAj7y4hI4LNJdqByxfR2hB-ldjzN60A/exec';
 
   function updateGasBadgeEl(id, val) {
     const el = document.getElementById(id);
@@ -2309,8 +2241,8 @@
       } catch (ignore) {}
     }
     const urlA = String((gcal && gcal.partnerAGasUrl) || DEFAULT_PAIRCAL_GAS_A_URL).trim();
-    const rawB = String((gcal && gcal.partnerBGasUrl) || '').trim();
-    const urlB = rawB.startsWith('http') ? rawB : '';
+    const rawB = String((gcal && gcal.partnerBGasUrl) || DEFAULT_PAIRCAL_GAS_B_URL).trim();
+    const urlB = rawB.startsWith('http') ? rawB : DEFAULT_PAIRCAL_GAS_B_URL;
     return { urlA, urlB, rawConfig: gcal || {} };
   }
 
@@ -3596,7 +3528,7 @@
       };
       syncConfigToAllProdApps(next);
       const gasAVal = document.getElementById('hubPaircalGasAInput')?.value.trim() || DEFAULT_PAIRCAL_GAS_A_URL;
-      const gasBVal = document.getElementById('hubPaircalGasBInput')?.value.trim() || '';
+      const gasBVal = document.getElementById('hubPaircalGasBInput')?.value.trim() || DEFAULT_PAIRCAL_GAS_B_URL;
       await savePaircalGcalGasUrls(gasAVal, gasBVal);
       if (splashPhotosTouched || editingSplashPhotos.length > 0 || msgVal !== DEFAULT_SPLASH_MSG) {
         await saveSplashMedia(ownerVal, editingSplashPhotos, msgVal);
@@ -3719,7 +3651,7 @@
           const payload = {
             format: 'ashiato_full_backup_v1',
             appName: 'あしあと',
-            version: 'v8.0.24',
+            version: 'v8.0.25',
             exportedAt: new Date().toISOString(),
             owner: who,
             hubConfig: cur,
@@ -3877,17 +3809,17 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.0.24',
+        url: './gas/ashiato_main_gas.gs?v=8.0.25',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.0.24',
+        url: './gas/paircal_sync_gas.gs?v=8.0.25',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.0.24',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.0.25',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       }
