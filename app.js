@@ -263,7 +263,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.3.0',
+      version: 'v8.3.1',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -1753,13 +1753,7 @@
     if (monthLabel) monthLabel.textContent = `${now.getMonth() + 1}月`;
 
     const owner = getActiveOwnerKey();
-    let kStore = await readIdbKey('KakeiFlowBackupDB', 'kv', kakeiboIdbKeyForOwner(owner));
-    if (!kStore) {
-      try {
-        const raw = localStorage.getItem(kakeiboLsKeyForOwner(owner));
-        if (raw) kStore = JSON.parse(raw);
-      } catch (ignore) {}
-    }
+    let kStore = await readLatestKakeiStoreForOwner(owner);
     if (!kStore) {
       try {
         const kFrame = document.getElementById('frame-kakeibo');
@@ -1806,7 +1800,7 @@
     const byCatAll = {};
 
     (kStore.transactions || []).forEach((t) => {
-      if (!t || t.type !== 'expense' || t.excludeFromBudget) return;
+      if (!t || t.type !== 'expense' || t.excludeFromBudget || t.reserveAllocation === true) return;
       const d = String(t.date || '').slice(0, 10);
       if (d.slice(0, 7) !== ym) return;
       if (startDate && d < startDate) return;
@@ -4302,13 +4296,7 @@
           const who = getActiveOwnerKey();
           const includePhotos = Boolean(document.getElementById('hubBackupIncludePhotosChk')?.checked);
 
-          let kStore = await readIdbKey('KakeiFlowBackupDB', 'kv', kakeiboIdbKeyForOwner(who));
-          if (!kStore) {
-            try {
-              const raw = localStorage.getItem(kakeiboLsKeyForOwner(who));
-              if (raw) kStore = JSON.parse(raw);
-            } catch (ignore) {}
-          }
+          let kStore = await readLatestKakeiStoreForOwner(who);
           const kSettings = loadKakeiSettingsObj(who);
           const pStore = await loadPaircalStore(true);
           const paircalMetaLs = {};
@@ -4325,7 +4313,7 @@
           const payload = {
             format: 'ashiato_full_backup_v1',
             appName: 'あしあと',
-            version: 'v8.3.0',
+            version: 'v8.3.1',
             exportedAt: new Date().toISOString(),
             owner: who,
             hubConfig: cur,
@@ -4483,22 +4471,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.3.0',
+        url: './gas/ashiato_main_gas.gs?v=8.3.1',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.3.0',
+        url: './gas/paircal_sync_gas.gs?v=8.3.1',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.3.0',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.3.1',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.3.0',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.3.1',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }

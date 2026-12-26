@@ -155,19 +155,45 @@
     return `${y}-${m}-${day}`;
   }
 
+  function calcStoreFreshnessMs(st) {
+    if (!st || typeof st !== 'object') return 0;
+    let maxMs = Number(st._savedAt) || 0;
+    if (Array.isArray(st.transactions)) {
+      for (let i = 0; i < st.transactions.length; i++) {
+        const t = st.transactions[i];
+        const ms = Date.parse((t && (t.updatedAt || t.createdAt)) || '') || 0;
+        if (ms > maxMs) maxMs = ms;
+      }
+    }
+    return maxMs;
+  }
+
   async function loadKakeiStoreLocal() {
     const owner = getActiveOwnerKey();
     const idbKey = 'latest_store_' + owner;
     const lsKey = 'kakeiflow_store_data_permanent_' + owner;
-    let store = await readIdbKey('KakeiFlowBackupDB', 'kv', idbKey);
-    if (store && Array.isArray(store.accounts)) return store;
+    let idbStore = null;
+    let lsStore = null;
+    try {
+      idbStore = await readIdbKey('KakeiFlowBackupDB', 'kv', idbKey);
+    } catch (ignore) {}
     try {
       const raw = localStorage.getItem(lsKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.accounts)) return parsed;
-      }
+      if (raw) lsStore = JSON.parse(raw);
     } catch (ignore) {}
+    const idbOk = Boolean(idbStore && Array.isArray(idbStore.accounts));
+    const lsOk = Boolean(lsStore && Array.isArray(lsStore.accounts));
+    if (idbOk && lsOk) {
+      const idbMs = calcStoreFreshnessMs(idbStore);
+      const lsMs = calcStoreFreshnessMs(lsStore);
+      const idbTx = Array.isArray(idbStore.transactions) ? idbStore.transactions.length : 0;
+      const lsTx = Array.isArray(lsStore.transactions) ? lsStore.transactions.length : 0;
+      if (lsMs > idbMs) return lsStore;
+      if (idbMs > lsMs) return idbStore;
+      return lsTx > idbTx ? lsStore : idbStore;
+    }
+    if (idbOk) return idbStore;
+    if (lsOk) return lsStore;
     return null;
   }
 

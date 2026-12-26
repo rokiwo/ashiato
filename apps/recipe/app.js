@@ -4073,10 +4073,15 @@
         const openBtn = e.target.closest('#mealOpenSelectedRecipeBtn');
         if (openBtn) {
           const rid = openBtn.dataset.recipeId || document.getElementById('mealLogRecipeSelect')?.value || '';
-          const rec = (state.recipes || []).find(r => r.id === rid);
+          const titleVal = (document.getElementById('mealLogTitleInput')?.value || '').trim();
+          const rec = (state.recipes || []).find(r =>
+            (rid && r.id === rid) || (titleVal && normalizeText(r.title) === normalizeText(titleVal))
+          );
           if (rec) {
             closeMealLogModal();
-            openRecipeDetail(rec);
+            openRecipeSheet(rec);
+          } else {
+            showToast('この料理に紐づくレシピが見つかりませんでした');
           }
           return;
         }
@@ -4212,15 +4217,17 @@
         const tile = e.target.closest('.meal-photo-tile');
         if (!tile) return;
         const recId = tile.dataset.openRecipeId;
-        if (recId) {
-          const rec = state.recipes.find(r => r.id === recId);
-          if (rec) {
-            openRecipeDetail(rec);
-            return;
-          }
-        }
         const mid = tile.dataset.mealId;
         const m = (state.mealLogs || []).find(x => x.id === mid);
+        let rec = recId ? (state.recipes || []).find(r => r.id === recId) : null;
+        if (!rec && m && m.title) {
+          const normT = normalizeText(m.title);
+          rec = (state.recipes || []).find(r => normalizeText(r.title) === normT) || null;
+        }
+        if (rec) {
+          openRecipeSheet(rec);
+          return;
+        }
         if (m) openMealLogModal(m);
       });
     });

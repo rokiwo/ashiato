@@ -10,7 +10,7 @@ const SRC_RECEIPT = path.join(userHome, '.gemini', 'antigravity', 'scratch', 're
 const SRC_KAKEIBO = path.join(userHome, 'OneDrive', 'デスクトップ', 'kakeiflow');
 const SRC_PAIRCAL = path.join(userHome, 'OneDrive', 'デスクトップ', 'futari-calendar');
 
-const PROD_APP_VERSION = 'v8.3.0';
+const PROD_APP_VERSION = 'v8.3.1';
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -648,6 +648,29 @@ html.is-ios .kf-shell.kf-hub-embed.kf-hub-input .kf-main {
     txt.replace('</body>', `  <script src="./hub-bridge.js?v=${PROD_APP_VERSION.slice(1)}"></script>\n</body>`)
   );
   copyBin(path.join(rootDir, 'icon-192.png'), path.join(out, 'icon-192.png'));
+}
+
+// 5. 自動バージョン整合チェック（トップ・フッター・設定・iframe・SW・各子アプリのバージョンズレを完全防止）
+{
+  const verNum = PROD_APP_VERSION.slice(1);
+  const mustContain = [
+    ['index.html', `class="ver-pill" title="あしあと">${PROD_APP_VERSION}</span>`],
+    ['index.html', `あしあと ${PROD_APP_VERSION}（ふたりの軌跡）`],
+    ['index.html', `あしあと 設定（${PROD_APP_VERSION}）`],
+    ['index.html', `data-src="./apps/paircal/index.html?v=${verNum}"`],
+    ['index.html', `data-src="./apps/receipt/index.html?v=${verNum}"`],
+    ['index.html', `data-src="./apps/kakeibo/index.html?v=${verNum}"`],
+    ['index.html', `data-src="./apps/recipe/index.html?v=${verNum}"`],
+    ['sw.js', `ashiato-${PROD_APP_VERSION}`],
+    ['hub-receipt/index.html', `<strong>${PROD_APP_VERSION}</strong>`],
+    ['apps/recipe/index.html', `<strong>${PROD_APP_VERSION}</strong>`]
+  ];
+  for (const [rel, needle] of mustContain) {
+    const txt = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+    if (!txt.includes(needle)) {
+      throw new Error(`[sync-prod-apps] Version mismatch in ${rel}: expected "${needle}"`);
+    }
+  }
 }
 
 console.log(`Synced PRODUCTION apps (${PROD_APP_VERSION}) into ashiato!`);

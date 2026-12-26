@@ -1,5 +1,5 @@
 /**
- * 🐾 あしあと（Ashiato）個人Googleドライブ自動バックアップ ＆ 月別家計簿スプレッドシート GAS（v8.3.0）
+ * 🐾 あしあと（Ashiato）個人Googleドライブ自動バックアップ ＆ 月別家計簿スプレッドシート GAS（v8.3.1）
  *
  * 【このGAS1つで自動作成される3つのファイル（自分のGoogleドライブ専用・相手からは非公開）】
  * 1. 🔁 引き継ぎ・完全復元用JSON（ashiato_personal_latest.json ＋ 過去14日分の巻き戻しポイント）
@@ -51,7 +51,7 @@ function setupAndCheckAuth() {
   Logger.log('現在のバックアップ件数: ' + files.length);
   return {
     ok: true,
-    version: 'v8.3.0',
+    version: 'v8.3.1',
     folderName: folder.getName(),
     folderId: folder.getId(),
     folderUrl: folder.getUrl(),
@@ -76,7 +76,7 @@ function doGet(e) {
     return jsonResponse_({
       ok: true,
       app: 'Ashiato-Personal-Drive-Backup',
-      version: 'v8.3.0',
+      version: 'v8.3.1',
       folderName: folder.getName(),
       folderId: folder.getId(),
       folderUrl: folder.getUrl(),
@@ -109,7 +109,7 @@ function doPost(e) {
       return jsonResponse_({
         ok: true,
         action: action,
-        version: 'v8.3.0',
+        version: 'v8.3.1',
         folderName: folderInfo.getName(),
         folderId: folderInfo.getId(),
         folderUrl: folderInfo.getUrl(),
@@ -233,7 +233,7 @@ function doPost(e) {
       var afterList = listBackupFilesInFolder_(saveFolder);
       return jsonResponse_({
         ok: true,
-        version: 'v8.3.0',
+        version: 'v8.3.1',
         savedAt: savedAtIso,
         snapshotDate: jstDateStr,
         txCount: incomingTxCount,
@@ -314,7 +314,7 @@ function syncMonthlySpreadsheets_(rootFolder, payload, jstDateStr) {
 
     var sheetTitle = ymKey + '_あしあと家計簿';
     var ss = getOrCreateMonthlySpreadsheet_(monthlyFolder, sheetTitle);
-    writeMonthlySpreadsheetContent_(ss, ymKey, list, accMap, accounts, fixedCosts, budgetVal);
+    writeMonthlySpreadsheetContent_(ss, ymKey, list, accMap, accounts, fixedCosts, budgetVal, kStore.aggregationStartDate || '');
 
     prevHashes[ymKey] = mHash;
     updatedMonths.push(ymKey);
@@ -360,7 +360,8 @@ function getOrCreateMonthlySpreadsheet_(monthlyFolder, title) {
   return ss;
 }
 
-function writeMonthlySpreadsheetContent_(ss, ymKey, txList, accMap, accounts, fixedCosts, budgetVal) {
+function writeMonthlySpreadsheetContent_(ss, ymKey, txList, accMap, accounts, fixedCosts, budgetVal, aggregationStartDate) {
+  var startDateStr = String(aggregationStartDate || '').slice(0, 10);
   var sorted = txList.slice().sort(function (a, b) {
     var da = String(a.date || '');
     var db = String(b.date || '');
@@ -393,8 +394,15 @@ function writeMonthlySpreadsheetContent_(ss, ymKey, txList, accMap, accounts, fi
     var t = sorted[i];
     var amt = Number(t.amount) || 0;
     var typeLabel = t.type === 'income' ? '収入' : (t.type === 'transfer' ? '振替・引落' : '支出');
-    var isExcluded = (t.type === 'transfer' || t.reserveAllocation === true);
-    var countFlag = isExcluded ? '除外(振替/引落)' : '集計対象';
+    var isPreStart = Boolean(startDateStr && String(t.date || '').slice(0, 10) < startDateStr);
+    var isExcluded = (t.type === 'transfer' || t.reserveAllocation === true || t.excludeFromBudget === true || isPreStart);
+    var countFlag = t.type === 'transfer'
+      ? '除外(振替/引落)'
+      : (t.reserveAllocation === true
+        ? '除外(積立枠)'
+        : (t.excludeFromBudget === true
+          ? '除外(集計外)'
+          : (isPreStart ? '除外(開始前)' : '集計対象')));
     var fromName = accMap[t.fromAccountId] || (t.fromAccountId || '');
     var toName = accMap[t.toAccountId] || (t.toAccountId || '');
     var catName = String(t.category || (t.type === 'transfer' ? '振替・資金移動' : '未分類'));
@@ -441,7 +449,7 @@ function writeMonthlySpreadsheetContent_(ss, ymKey, txList, accMap, accounts, fi
   var ymLabel = ymKey.slice(0, 4) + '年' + Number(ymKey.slice(4, 6)) + '月';
   var summaryRows = [
     ['項目', '金額・値', '補足'],
-    ['対象月', ymLabel, '自動同期（あしあと v8.3.0）'],
+    ['対象月', ymLabel, '自動同期（あしあと v8.3.1）'],
     ['収入合計', totalIncome, '振替を除く収入'],
     ['支出合計', totalExpense, 'カード引落・チャージ振替は二重計上防止のため除外'],
     ['うち変動費', variableExpense, budgetVal > 0 ? ('予算 ' + budgetVal + '円 / 残 ' + (budgetVal - variableExpense) + '円') : '予算未設定'],
@@ -534,6 +542,7 @@ function updateGeminiFinanceReportDoc_(rootFolder, payload, jstDateStr) {
   var ownerName = payload.owner === 'saya' ? 'さや' : 'ゆうと';
   var curYm = String(jstDateStr || '').slice(0, 7); // YYYY-MM
   var budgetVal = Number(kSettings.monthlyBudget) || 0;
+  var startDateStr = String(kStore.aggregationStartDate || '').slice(0, 10);
 
   // 月別集計
   var monthStats = {};
@@ -548,7 +557,8 @@ function updateGeminiFinanceReportDoc_(rootFolder, payload, jstDateStr) {
     if (!t || !t.date) continue;
     var ym = String(t.date).slice(0, 7);
     var amt = Number(t.amount) || 0;
-    var isExcluded = (t.type === 'transfer' || t.reserveAllocation === true);
+    var isPreStart = Boolean(startDateStr && String(t.date).slice(0, 10) < startDateStr);
+    var isExcluded = (t.type === 'transfer' || t.reserveAllocation === true || t.excludeFromBudget === true || isPreStart);
 
     if (!monthStats[ym]) {
       monthStats[ym] = { income: 0, expense: 0, variable: 0, fixed: 0, cats: {} };
