@@ -3459,7 +3459,7 @@
           if (data && data.status === 'ok') {
             const cnt = Array.isArray(data.inventory) ? data.inventory.length : 0;
             passTestStatusEl.style.color = '#047857';
-            passTestStatusEl.textContent = `✅ 接続＆パスワード一致OK！（冷蔵庫マスタ ${cnt}件）下の「保存」を押して反映してください`;
+            passTestStatusEl.textContent = `✅ GAS接続OK！（冷蔵庫マスタ ${cnt}件）このまま使えます`;
           } else {
             passTestStatusEl.style.color = '#DC2626';
             passTestStatusEl.textContent = `❌ 不一致：${(data && data.message) || 'パスワードが違います'}（GASのスクリプトプロパティ「APP_PASSCODE」の値と揃えてください）`;
@@ -3608,7 +3608,7 @@
           const payload = {
             format: 'ashiato_full_backup_v1',
             appName: 'あしあと',
-            version: 'v8.0.21',
+            version: 'v8.0.22',
             exportedAt: new Date().toISOString(),
             owner: who,
             hubConfig: cur,
@@ -3766,17 +3766,17 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.0.21',
+        url: './gas/ashiato_main_gas.gs?v=8.0.22',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.0.21',
+        url: './gas/paircal_sync_gas.gs?v=8.0.22',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.0.21',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.0.22',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       }

@@ -10,7 +10,7 @@ const SRC_RECEIPT = path.join(userHome, '.gemini', 'antigravity', 'scratch', 're
 const SRC_KAKEIBO = path.join(userHome, 'OneDrive', 'デスクトップ', 'kakeiflow');
 const SRC_PAIRCAL = path.join(userHome, 'OneDrive', 'デスクトップ', 'futari-calendar');
 
-const PROD_APP_VERSION = 'v8.0.21';
+const PROD_APP_VERSION = 'v8.0.22';
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
