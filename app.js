@@ -78,8 +78,7 @@
     try {
       localStorage.setItem(lsKey, JSON.stringify(stamped));
     } catch (ignore) {
-      // 5MB上限で保存できない場合は古いLSキャッシュを削除し、次回起動時に古いLSでIDBを上書きしないよう完全防止
-      try { localStorage.removeItem(lsKey); } catch (e2) {}
+      // IDBへは保存済み。既存LSは削除せず維持（起動時は新しい方を安全採用）
     }
     return okIdb;
   }
@@ -3709,7 +3708,7 @@
           const payload = {
             format: 'ashiato_full_backup_v1',
             appName: 'あしあと',
-            version: 'v8.1.0',
+            version: 'v8.1.1',
             exportedAt: new Date().toISOString(),
             owner: who,
             hubConfig: cur,
@@ -3867,17 +3866,17 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.1.0',
+        url: './gas/ashiato_main_gas.gs?v=8.1.1',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.1.0',
+        url: './gas/paircal_sync_gas.gs?v=8.1.1',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.1.0',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.1.1',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       }

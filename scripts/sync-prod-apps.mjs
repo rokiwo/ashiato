@@ -10,7 +10,7 @@ const SRC_RECEIPT = path.join(userHome, '.gemini', 'antigravity', 'scratch', 're
 const SRC_KAKEIBO = path.join(userHome, 'OneDrive', 'デスクトップ', 'kakeiflow');
 const SRC_PAIRCAL = path.join(userHome, 'OneDrive', 'デスクトップ', 'futari-calendar');
 
-const PROD_APP_VERSION = 'v8.1.0';
+const PROD_APP_VERSION = 'v8.1.1';
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -299,14 +299,12 @@ html.is-ios .kf-shell.kf-hub-embed.kf-hub-input .kf-main {
       st.setItem(STORE_KEY_PRIMARY, json);
       saveAutoBackupSnapshot(stamped, st);
     } catch (e) {
-      // 容量不足時は再取得可能なキャッシュだけを整理して再保存を試みる（本番家計簿LSを安易に消さない）
+      // 容量不足時は再取得可能なキャッシュだけを整理して再保存を試みる（本番家計簿のLSデータは絶対に消さない）
       try { st.removeItem('oishikattaFridge.cache.v1'); } catch (e2) {}
-      try { st.removeItem(AUTO_BACKUP_KEY); } catch (e2) {}
       try {
         st.setItem(STORE_KEY_PRIMARY, JSON.stringify(stamped));
       } catch (e3) {
-        // それでもLSに入らない場合のみ古いLSが残らないよう整理（IDBへは保存済み）
-        try { st.removeItem(STORE_KEY_PRIMARY); } catch (e4) {}
+        // IDBへは保存済み。既存LSは削除せず維持する（起動時に新しい方を安全採用）
       }
     }
     return true;

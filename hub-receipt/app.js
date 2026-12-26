@@ -262,7 +262,7 @@
       try {
         localStorage.setItem('kakeiflow_store_data_permanent_' + owner, JSON.stringify(stamped));
       } catch (ignore) {
-        try { localStorage.removeItem('kakeiflow_store_data_permanent_' + owner); } catch (e2) {}
+        // IDBへは保存済み。既存LSは削除せず維持
       }
     }
 

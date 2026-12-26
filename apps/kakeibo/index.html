@@ -3890,14 +3890,12 @@ details.kf-details[open] summary::after {
       st.setItem(STORE_KEY_PRIMARY, json);
       saveAutoBackupSnapshot(stamped, st);
     } catch (e) {
-      // 容量不足時は再取得可能なキャッシュだけを整理して再保存を試みる（本番家計簿LSを安易に消さない）
+      // 容量不足時は再取得可能なキャッシュだけを整理して再保存を試みる（本番家計簿のLSデータは絶対に消さない）
       try { st.removeItem('oishikattaFridge.cache.v1'); } catch (e2) {}
-      try { st.removeItem(AUTO_BACKUP_KEY); } catch (e2) {}
       try {
         st.setItem(STORE_KEY_PRIMARY, JSON.stringify(stamped));
       } catch (e3) {
-        // それでもLSに入らない場合のみ古いLSが残らないよう整理（IDBへは保存済み）
-        try { st.removeItem(STORE_KEY_PRIMARY); } catch (e4) {}
+        // IDBへは保存済み。既存LSは削除せず維持する（起動時に新しい方を安全採用）
       }
     }
     return true;
@@ -4477,6 +4475,8 @@ details.kf-details[open] summary::after {
     selectedMonth: CardBilling.todayYMD().slice(0, 7),
     selectedYear: Number(CardBilling.todayYMD().slice(0, 4)),
     ledgerFilter: 'all', // 'all' | 'variable' | 'fixed' | 'income' | 'card' | 'transfer'
+    ledgerAccountId: 'all', // 'all' | account.id (e.g. PayPay, 現金, クレカ, 銀行...)
+    ledgerScope: 'month', // 'month' (選択月のみ) | 'all' (全期間・過去含む)
     ledgerSearch: '',
     chartSeries: 'all', // 'all' | 'nisa_total' | 'ideco_total' | <invAccId>
     chartMode: 'gain', // 'gain' (いくら増えているか) | 'value' (残高推移)
@@ -5542,14 +5542,21 @@ details.kf-details[open] summary::after {
 
   // ---------- TAB 2: LEDGER ----------
 
-  function renderLedger() {
-    const allMonth = (state.store.transactions || []).filter(function (t) {
-      return t && String(t.date || '').startsWith(state.selectedMonth);
+  function buildLedgerResultsHtml() {
+    const baseTxs = (state.store.transactions || []).filter(function (t) {
+      if (!t) return false;
+      if (state.ledgerScope === 'all') return true;
+      return String(t.date || '').startsWith(state.selectedMonth);
     });
 
     const q = state.ledgerSearch.trim().toLowerCase();
-    const filtered = allMonth
+    const selAccId = state.ledgerAccountId || 'all';
+    const filtered = baseTxs
       .filter(function (t) {
+        if (selAccId !== 'all') {
+          const hitAcc = t.fromAccountId === selAccId || t.toAccountId === selAccId || t.linkedBankAccountId === selAccId;
+          if (!hitAcc) return false;
+        }
         if (state.ledgerFilter === 'variable') return t.type === 'expense' && !StoreAPI.isFixedTransaction(t);
         if (state.ledgerFilter === 'fixed') return StoreAPI.isFixedTransaction(t);
         if (state.ledgerFilter === 'income') return t.type === 'income';
@@ -5563,10 +5570,15 @@ details.kf-details[open] summary::after {
       })
       .filter(function (t) {
         if (!q) return true;
+        const fromAcc = t.fromAccountId ? getAccountById(t.fromAccountId) : null;
+        const toAcc = t.toAccountId ? getAccountById(t.toAccountId) : null;
         return (
           (t.description || '').toLowerCase().includes(q) ||
           (t.category || '').toLowerCase().includes(q) ||
-          (t.subCategory || '').toLowerCase().includes(q)
+          (t.subCategory || '').toLowerCase().includes(q) ||
+          (t.minorCategory || '').toLowerCase().includes(q) ||
+          (fromAcc && (fromAcc.name || '').toLowerCase().includes(q)) ||
+          (toAcc && (toAcc.name || '').toLowerCase().includes(q))
         );
       })
       .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
@@ -5578,16 +5590,6 @@ details.kf-details[open] summary::after {
       .filter(function (t) { return t.type === 'income' && !t.excludeFromBudget && !isBeforeStartDate(t.date); })
       .reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
 
-    const chips = [
-      { key: 'all', label: 'すべて' },
-      { key: 'variable', label: '変動支出' },
-      { key: 'fixed', label: '固定費' },
-      { key: 'card', label: 'カード' },
-      { key: 'income', label: '収入' },
-      { key: 'transfer', label: '振替・引落' }
-    ];
-
-    // Group by date
     const byDate = new Map();
     filtered.forEach(function (t) {
       if (!byDate.has(t.date)) byDate.set(t.date, []);
@@ -5596,37 +5598,77 @@ details.kf-details[open] summary::after {
 
     let listHtml = '';
     if (filtered.length === 0) {
-      listHtml = '<div class="kf-empty">該当する明細はありません</div>';
+      listHtml =
+        '<div class="kf-empty">' +
+          '該当する明細はありません' +
+          (state.ledgerScope === 'month' && (q || selAccId !== 'all')
+            ? '<div style="margin-top:8px;"><button type="button" class="kf-btn kf-btn-ghost" data-action="ledger-scope-all" style="font-size:12px;padding:6px 12px;">📅 過去を含む「全期間」で探す</button></div>'
+            : '') +
+        '</div>';
     } else {
       byDate.forEach(function (items, dateStr) {
+        const dateHeader = state.ledgerScope === 'all' && dateStr
+          ? dateStr.slice(0, 4) + '年' + fmtDateShort(dateStr)
+          : fmtDateShort(dateStr);
         listHtml +=
           '<div style="margin-top:8px;">' +
-            '<div style="font-size:11.5px;font-weight:800;color:var(--text-muted);margin:0 4px 6px;">' + esc(fmtDateShort(dateStr)) + '</div>' +
+            '<div style="font-size:11.5px;font-weight:800;color:var(--text-muted);margin:0 4px 6px;">' + esc(dateHeader) + '</div>' +
             '<div class="kf-list">' + items.map(renderTxRow).join('') + '</div>' +
           '</div>';
       });
     }
 
     return (
+      '<div class="kf-flex-between kf-mt-8" style="font-size:12px;font-weight:800;color:var(--text-sub);padding:0 2px;">' +
+        '<span>表示 ' + filtered.length + '件' + (state.ledgerScope === 'all' ? '（全期間）' : '（' + esc(fmtMonthJP(state.selectedMonth)) + '）') + '</span>' +
+        '<span class="num">支出 ' + yen(sumExp) + (sumInc > 0 ? ' / 収入 ' + yen(sumInc) : '') + '</span>' +
+      '</div>' +
+      listHtml
+    );
+  }
+
+  function renderLedger() {
+    const chips = [
+      { key: 'all', label: 'すべて' },
+      { key: 'variable', label: '変動支出' },
+      { key: 'fixed', label: '固定費' },
+      { key: 'card', label: 'カード' },
+      { key: 'income', label: '収入' },
+      { key: 'transfer', label: '振替・引落' }
+    ];
+    const accounts = (state.store.accounts || []).filter(function (a) { return a && a.id; });
+
+    return (
       '<section class="kf-card">' +
-        '<input type="search" class="kf-input" id="kf-ledger-search" placeholder="店名・メモ・費目で検索..." value="' + esc(state.ledgerSearch) + '" style="margin-bottom:10px;"/>' +
-        '<div class="kf-field" style="margin-bottom:6px;">' +
-          '<label for="kf-ledger-filter-sel">絞り込み</label>' +
-          '<select id="kf-ledger-filter-sel" class="kf-select">' +
-            chips.map(function (c) {
-              return '<option value="' + esc(c.key) + '" ' + (state.ledgerFilter === c.key ? 'selected' : '') + '>' + esc(c.label) + '</option>';
-            }).join('') +
-          '</select>' +
+        '<input type="search" class="kf-input" id="kf-ledger-search" placeholder="🔍 店名・メモ・費目・口座名（例：PayPay）で検索..." value="' + esc(state.ledgerSearch) + '" autocomplete="off" style="margin-bottom:8px;"/>' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">' +
+          '<div class="kf-field" style="margin:0;">' +
+            '<label for="kf-ledger-acc-sel" style="font-size:11px;">口座・支払い元</label>' +
+            '<select id="kf-ledger-acc-sel" class="kf-select">' +
+              '<option value="all"' + (state.ledgerAccountId === 'all' ? ' selected' : '') + '>すべての口座</option>' +
+              accounts.map(function (a) {
+                return '<option value="' + esc(a.id) + '" ' + (state.ledgerAccountId === a.id ? 'selected' : '') + '>' + esc((a.icon ? a.icon + ' ' : '') + a.name) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+          '<div class="kf-field" style="margin:0;">' +
+            '<label for="kf-ledger-filter-sel" style="font-size:11px;">種別</label>' +
+            '<select id="kf-ledger-filter-sel" class="kf-select">' +
+              chips.map(function (c) {
+                return '<option value="' + esc(c.key) + '" ' + (state.ledgerFilter === c.key ? 'selected' : '') + '>' + esc(c.label) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
         '</div>' +
-        '<div class="kf-flex-between kf-mt-8" style="font-size:12px;font-weight:800;color:var(--text-sub);">' +
-          '<span>表示 ' + filtered.length + '件</span>' +
-          '<span class="num">支出 ' + yen(sumExp) + (sumInc > 0 ? ' / 収入 ' + yen(sumInc) : '') + '</span>' +
+        '<div style="display:flex;gap:6px;margin-bottom:6px;">' +
+          '<button type="button" class="kf-btn ' + (state.ledgerScope === 'month' ? 'kf-btn-primary' : 'kf-btn-ghost') + '" data-action="ledger-scope-month" style="flex:1;padding:6px 8px;font-size:12px;">' + esc(fmtMonthJP(state.selectedMonth)) + 'のみ</button>' +
+          '<button type="button" class="kf-btn ' + (state.ledgerScope === 'all' ? 'kf-btn-primary' : 'kf-btn-ghost') + '" data-action="ledger-scope-all" style="flex:1;padding:6px 8px;font-size:12px;">📅 全期間（過去含む）</button>' +
         '</div>' +
-        '<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;">' +
+        '<div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;">' +
           '<button type="button" class="kf-link-btn" data-action="open-annual-modal">📆 ' + esc(state.selectedMonth.slice(0, 4)) + '年の年間収支まとめ（1/1〜12/31） ›</button>' +
         '</div>' +
       '</section>' +
-      listHtml
+      '<div id="kf-ledger-results">' + buildLedgerResultsHtml() + '</div>'
     );
   }
 
@@ -7988,15 +8030,24 @@ details.kf-details[open] summary::after {
   function bindDynamicInputs() {
     const searchEl = document.getElementById('kf-ledger-search');
     if (searchEl) {
-      searchEl.oninput = function (e) {
-        state.ledgerSearch = e.target.value;
-        const pos = searchEl.selectionStart;
-        render();
-        const again = document.getElementById('kf-ledger-search');
-        if (again) {
-          again.focus();
-          try { again.setSelectionRange(pos, pos); } catch (err) {}
+      let isImeComposing = false;
+      const updateLedgerResultsOnly = function () {
+        state.ledgerSearch = searchEl.value;
+        const box = document.getElementById('kf-ledger-results');
+        if (box) {
+          box.innerHTML = buildLedgerResultsHtml();
         }
+      };
+      searchEl.addEventListener('compositionstart', function () {
+        isImeComposing = true;
+      });
+      searchEl.addEventListener('compositionend', function () {
+        isImeComposing = false;
+        updateLedgerResultsOnly();
+      });
+      searchEl.oninput = function (e) {
+        if (isImeComposing || (e && e.isComposing)) return;
+        updateLedgerResultsOnly();
       };
     }
 
@@ -8066,6 +8117,18 @@ details.kf-details[open] summary::after {
     if (emojiGroupSel) {
       emojiGroupSel.onchange = function (e) {
         state.emojiGroup = e.target.value || 'all';
+        render();
+      };
+    }
+
+    const ledgerAccSel = document.getElementById('kf-ledger-acc-sel');
+    if (ledgerAccSel) {
+      ledgerAccSel.onchange = function (e) {
+        state.ledgerAccountId = e.target.value || 'all';
+        // 特定の口座（PayPayなど）を選んだときは過去分も含めて探しやすいよう自動で全期間へ切替
+        if (state.ledgerAccountId !== 'all') {
+          state.ledgerScope = 'all';
+        }
         render();
       };
     }
@@ -8342,6 +8405,12 @@ details.kf-details[open] summary::after {
     } else if (action === 'open-modal') {
       state.modal = { type: btn.getAttribute('data-modal') };
       pushNavState();
+      render();
+    } else if (action === 'ledger-scope-month') {
+      state.ledgerScope = 'month';
+      render();
+    } else if (action === 'ledger-scope-all') {
+      state.ledgerScope = 'all';
       render();
     } else if (action === 'open-annual-modal') {
       const yr = Number(String(state.selectedMonth || '').slice(0, 4)) || Number(CardBilling.todayYMD().slice(0, 4));
