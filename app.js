@@ -653,8 +653,17 @@
         const mergedStamps = (Array.isArray(latest.stamps) && latest.stamps.length > 0 && (!Array.isArray(nextStore.stamps) || nextStore.stamps.length <= latest.stamps.length))
           ? latest.stamps
           : (nextStore.stamps || latest.stamps || []);
+        const latestMeta = (latest.metadata && typeof latest.metadata === 'object') ? latest.metadata : {};
+        const nextMeta = (nextStore.metadata && typeof nextStore.metadata === 'object') ? nextStore.metadata : {};
+        const latestGcalMs = Date.parse(latestMeta.googleCalendarSyncConfig?.updatedAt || '') || 0;
+        const nextGcalMs = Date.parse(nextMeta.googleCalendarSyncConfig?.updatedAt || '') || 0;
+        const mergedMeta = Object.assign({}, latestMeta, {
+          ...(nextGcalMs >= latestGcalMs && nextMeta.googleCalendarSyncConfig
+            ? { googleCalendarSyncConfig: nextMeta.googleCalendarSyncConfig }
+            : {})
+        });
         storeToWrite = Object.assign({}, latest, nextStore, {
-          metadata: latest.metadata || nextStore.metadata,
+          metadata: mergedMeta,
           shifts: mergeRecordByUpdatedAt(latest.shifts, nextStore.shifts),
           events: mergeRecordByUpdatedAt(latest.events, nextStore.events),
           daySupports: Object.assign({}, latest.daySupports || {}, nextStore.daySupports || {}),
@@ -2275,11 +2284,77 @@
     renderSplashPhotoGrid();
   }
 
+  const DEFAULT_PAIRCAL_GAS_A_URL = 'https://script.google.com/macros/s/AKfycbwx2LGNbsmqB1vJrCfvWXTj8CC4DAkioE4w9G19ccib7Xz9ss6QaSlCIt5gjJXX1Ohl/exec';
+
+  function updateGasBadgeEl(id, val) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const ok = Boolean(String(val || '').trim().startsWith('http'));
+    el.textContent = ok ? '✓ 設定済' : '未設定';
+    el.style.color = ok ? '#047857' : '#D97706';
+  }
+
+  async function readPaircalGcalGasUrls() {
+    let gcal = null;
+    try {
+      const pStore = await loadPaircalStore(true);
+      if (pStore && pStore.metadata && pStore.metadata.googleCalendarSyncConfig) {
+        gcal = pStore.metadata.googleCalendarSyncConfig;
+      }
+    } catch (ignore) {}
+    if (!gcal) {
+      try {
+        const raw = localStorage.getItem('futarical_gcal_sync_config_v1');
+        if (raw) gcal = JSON.parse(raw);
+      } catch (ignore) {}
+    }
+    const urlA = String((gcal && gcal.partnerAGasUrl) || DEFAULT_PAIRCAL_GAS_A_URL).trim();
+    const rawB = String((gcal && gcal.partnerBGasUrl) || '').trim();
+    const urlB = rawB.startsWith('http') ? rawB : '';
+    return { urlA, urlB, rawConfig: gcal || {} };
+  }
+
+  async function savePaircalGcalGasUrls(urlA, urlB) {
+    const cleanA = String(urlA || '').trim() || DEFAULT_PAIRCAL_GAS_A_URL;
+    const cleanB = String(urlB || '').trim();
+    const nowIso = new Date().toISOString();
+    let lsCfg = {};
+    try {
+      const raw = localStorage.getItem('futarical_gcal_sync_config_v1');
+      if (raw) lsCfg = JSON.parse(raw) || {};
+    } catch (ignore) {}
+    const pStore = await ensurePaircalStore();
+    const existingMetaCfg = (pStore.metadata && pStore.metadata.googleCalendarSyncConfig) || {};
+    const mergedCfg = Object.assign(
+      {
+        enabled: true,
+        autoSync: true,
+        partnerACalendarId: 'primary',
+        partnerBCalendarId: 'kobayansaya1229@gmail.com',
+        syncShifts: true
+      },
+      lsCfg,
+      existingMetaCfg,
+      {
+        partnerAGasUrl: cleanA,
+        partnerBGasUrl: cleanB.startsWith('http') ? cleanB : '',
+        updatedAt: nowIso
+      }
+    );
+    safeSetLs('futarical_gcal_sync_config_v1', JSON.stringify(mergedCfg));
+    pStore.metadata = Object.assign({}, pStore.metadata || {}, {
+      googleCalendarSyncConfig: mergedCfg
+    });
+    await savePaircalStore(pStore);
+    notifyPaircalStoreChanged(false);
+  }
+
   async function openSettingsModal() {
     const modal = document.getElementById('hubSettingsModal');
     if (!modal) return;
     const cur = loadHubConfig();
     const kSet = loadKakeiSettingsObj();
+    const paircalGas = await readPaircalGcalGasUrls();
 
     document.getElementById('hubOwnerSelect').value = cur.owner;
     const osSel = document.getElementById('hubDeviceOsSelect');
@@ -2287,6 +2362,13 @@
     document.getElementById('hubThemeSelect').value = cur.theme;
     document.getElementById('hubGasUrlInput').value = cur.gasUrl;
     document.getElementById('hubPasscodeInput').value = cur.passcode;
+    const gasAEl = document.getElementById('hubPaircalGasAInput');
+    const gasBEl = document.getElementById('hubPaircalGasBInput');
+    if (gasAEl) gasAEl.value = paircalGas.urlA;
+    if (gasBEl) gasBEl.value = paircalGas.urlB;
+    updateGasBadgeEl('hubMainGasBadge', cur.gasUrl);
+    updateGasBadgeEl('hubGasABadge', paircalGas.urlA);
+    updateGasBadgeEl('hubGasBBadge', paircalGas.urlB);
     document.getElementById('hubMonthlyBudgetInput').value = kSet.monthlyBudget || '';
 
     await loadSplashFieldsIntoSettings(cur.owner);
@@ -3486,8 +3568,8 @@
       });
     }
 
-    // 共通・起動時設定（この端末＆利用者ごとに完全個別保存）
-    document.getElementById('hubSaveSettingsBtn').addEventListener('click', async () => {
+    // 初期設定・連携URL・共通・起動時設定をまとめて保存
+    async function saveAllHubSettingsAndClose(toastText) {
       const prev = loadHubConfig();
       const ownerVal = document.getElementById('hubOwnerSelect').value === 'saya' ? 'saya' : 'yuto';
       const msgVal = document.getElementById('hubSplashMsgInput').value.trim() || DEFAULT_SPLASH_MSG;
@@ -3499,6 +3581,8 @@
       };
       const nextProfiles = Object.assign({}, prev.splashProfiles || { yuto: defaultSplashPrefs(), saya: defaultSplashPrefs() });
       nextProfiles[ownerVal] = mySplashPrefs;
+      const nextGasUrl = document.getElementById('hubGasUrlInput').value.trim() || DEFAULT_PROD_GAS_URL;
+      const nextPass = document.getElementById('hubPasscodeInput').value.trim() || DEFAULT_PROD_PASS;
       const next = {
         owner: ownerVal,
         theme: document.getElementById('hubThemeSelect').value || 'emerald',
@@ -3507,17 +3591,31 @@
         splashDurationMs: mySplashPrefs.splashDurationMs,
         splashMessage: mySplashPrefs.splashMessage,
         splashProfiles: nextProfiles,
-        gasUrl: document.getElementById('hubGasUrlInput').value.trim() || DEFAULT_PROD_GAS_URL,
-        passcode: document.getElementById('hubPasscodeInput').value.trim() || DEFAULT_PROD_PASS
+        gasUrl: nextGasUrl,
+        passcode: nextPass
       };
       syncConfigToAllProdApps(next);
+      const gasAVal = document.getElementById('hubPaircalGasAInput')?.value.trim() || DEFAULT_PAIRCAL_GAS_A_URL;
+      const gasBVal = document.getElementById('hubPaircalGasBInput')?.value.trim() || '';
+      await savePaircalGcalGasUrls(gasAVal, gasBVal);
       if (splashPhotosTouched || editingSplashPhotos.length > 0 || msgVal !== DEFAULT_SPLASH_MSG) {
         await saveSplashMedia(ownerVal, editingSplashPhotos, msgVal);
       }
       modal.hidden = true;
       reloadLoadedFrames();
       await refreshHomeDashboard(true, true);
-      showToast(`✅ ${ownerVal === 'saya' ? 'さや' : 'ゆうと'}の共通・起動時設定を保存しました`);
+      showToast(toastText || `✅ ${ownerVal === 'saya' ? 'さや' : 'ゆうと'}の設定・連携URLを保存しました`);
+    }
+
+    const saveConnBtn = document.getElementById('hubSaveConnBtn');
+    if (saveConnBtn) {
+      saveConnBtn.addEventListener('click', () => {
+        void saveAllHubSettingsAndClose('✅ 初期設定・パスワード・連携URLを保存しました');
+      });
+    }
+
+    document.getElementById('hubSaveSettingsBtn').addEventListener('click', () => {
+      void saveAllHubSettingsAndClose();
     });
 
     // 統合設定 → 各機能の設定画面へダイレクトジャンプ
@@ -3621,7 +3719,7 @@
           const payload = {
             format: 'ashiato_full_backup_v1',
             appName: 'あしあと',
-            version: 'v8.0.23',
+            version: 'v8.0.24',
             exportedAt: new Date().toISOString(),
             owner: who,
             hubConfig: cur,
@@ -3779,17 +3877,17 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.0.23',
+        url: './gas/ashiato_main_gas.gs?v=8.0.24',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.0.23',
+        url: './gas/paircal_sync_gas.gs?v=8.0.24',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.0.23',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.0.24',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       }

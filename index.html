@@ -7,12 +7,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="あしあと" />
-  <link rel="manifest" href="./manifest.json?v=8.0.23" />
-  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=8.0.23" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=8.0.23" />
-  <link rel="icon" type="image/png" sizes="64x64" href="./favicon-64.png?v=8.0.23" />
+  <link rel="manifest" href="./manifest.json?v=8.0.24" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=8.0.24" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=8.0.24" />
+  <link rel="icon" type="image/png" sizes="64x64" href="./favicon-64.png?v=8.0.24" />
   <title>あしあと</title>
-  <link rel="stylesheet" href="./styles.css?v=8.0.23" />
+  <link rel="stylesheet" href="./styles.css?v=8.0.24" />
 </head>
 <body>
   <!-- アプリ起動時スプラッシュ（写真＋コメント＋今日の予定・シフト表示） -->
@@ -49,7 +49,7 @@
               <div id="homeUserName" class="home-username">ゆうと 👋</div>
             </div>
             <div class="home-header-actions">
-              <span class="ver-pill" title="あしあと">v8.0.23</span>
+              <span class="ver-pill" title="あしあと">v8.0.24</span>
               <button id="hubManualBtn" class="icon-circle-btn" type="button" title="使い方・説明書" aria-label="使い方・説明書">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
               </button>
@@ -184,7 +184,7 @@
           </div>
 
           <div class="home-footer-note">
-            <span>🐾 あしあと v8.0.23（ふたりの軌跡）</span>
+            <span>🐾 あしあと v8.0.24（ふたりの軌跡）</span>
           </div>
         </div>
 
@@ -248,10 +248,10 @@
     </section>
 
     <!-- 4つの機能ビュー（iframe・二重バーなし・セーフエリア対応） -->
-    <iframe id="frame-paircal" class="app-frame" data-src="./apps/paircal/index.html?v=8.0.23" title="ペアカレ"></iframe>
-    <iframe id="frame-receipt" class="app-frame" data-src="./apps/receipt/index.html?v=8.0.23" title="レシート読取"></iframe>
-    <iframe id="frame-kakeibo" class="app-frame" data-src="./apps/kakeibo/index.html?v=8.0.23" title="家計簿"></iframe>
-    <iframe id="frame-recipe" class="app-frame" data-src="./apps/recipe/index.html?v=8.0.23" title="レシピ・冷蔵庫"></iframe>
+    <iframe id="frame-paircal" class="app-frame" data-src="./apps/paircal/index.html?v=8.0.24" title="ペアカレ"></iframe>
+    <iframe id="frame-receipt" class="app-frame" data-src="./apps/receipt/index.html?v=8.0.24" title="レシート読取"></iframe>
+    <iframe id="frame-kakeibo" class="app-frame" data-src="./apps/kakeibo/index.html?v=8.0.24" title="家計簿"></iframe>
+    <iframe id="frame-recipe" class="app-frame" data-src="./apps/recipe/index.html?v=8.0.24" title="レシピ・冷蔵庫"></iframe>
   </main>
 
   <!-- 統一1段ボトムナビ（線画SVG統一 ＋ 中央コンテキスト連動FAB・長押しクイックメニュー） -->
@@ -392,7 +392,7 @@
   <div id="hubSettingsModal" class="hub-modal-bg" hidden>
     <div class="hub-modal hub-modal-tall" role="dialog" aria-modal="true" aria-label="統合設定">
       <div class="hub-modal-head">
-        <h2>⚙️ あしあと 設定（v8.0.23）</h2>
+        <h2>⚙️ あしあと 設定（v8.0.24）</h2>
         <button id="hubCloseModalBtn" class="hub-close" type="button" aria-label="閉じる">✕</button>
       </div>
 
@@ -405,15 +405,19 @@
         <span class="hub-chev">›</span>
       </button>
 
-      <!-- 1. 共通・起動時表示（写真・コメント編集含む）・テーマ設定 -->
+      <!-- 1. 初期設定（利用者・パスワード・全GAS連携URLを1か所に集約） -->
       <details class="hub-acc" open>
-        <summary>👤 共通・起動時表示（写真・コメント）・テーマ</summary>
+        <summary>🔑 初期設定（パスワード・連携URLまとめ）</summary>
         <div class="hub-acc-body">
+          <p class="hub-acc-text" style="margin:0 0 8px;">
+            初回や機種変更時はここだけ設定すればOKです。保存すると全アプリ・夫婦クラウドへ自動反映されます。
+          </p>
+
           <div class="hub-field">
-            <label for="hubOwnerSelect">利用者（自分）</label>
+            <label for="hubOwnerSelect">👤 利用者（このスマホを使う人）</label>
             <select id="hubOwnerSelect">
-              <option value="yuto">ゆうと</option>
-              <option value="saya">さや</option>
+              <option value="yuto">🐻 ゆうと</option>
+              <option value="saya">🐰 さや</option>
             </select>
           </div>
 
@@ -426,16 +430,53 @@
             </select>
           </div>
 
-          <div class="hub-field">
-            <label for="hubPasscodeInput">🔑 統合パスワード（あしあと全体でこれ1つだけ）</label>
-            <div style="display:flex;gap:6px;align-items:center;">
-              <input id="hubPasscodeInput" type="text" placeholder="yutosaya" autocomplete="off" style="flex:1;min-width:0;" />
-              <button id="hubTestGasPassBtn" type="button" class="hub-soft-btn" style="flex:0 0 auto;padding:9px 10px;font-size:12px;white-space:nowrap;">🔌 接続確認</button>
+          <div class="hub-sub-box" style="margin-top:8px;">
+            <div class="hub-sub-box-title">🔐 パスワード ＆ 連携URL（まとめて管理）</div>
+
+            <div class="hub-field">
+              <label for="hubPasscodeInput">🔑 統合パスワード（あしあと全体でこれ1つ）</label>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input id="hubPasscodeInput" type="text" placeholder="yutosaya" autocomplete="off" style="flex:1;min-width:0;" />
+                <button id="hubTestGasPassBtn" type="button" class="hub-soft-btn" style="flex:0 0 auto;padding:9px 10px;font-size:12px;white-space:nowrap;">🔌 接続確認</button>
+              </div>
+              <div id="hubPassTestStatus" hidden style="margin-top:5px;font-size:12px;font-weight:700;line-height:1.45;"></div>
+              <p class="hub-acc-text" style="margin:4px 0 0;">標準：<code>yutosaya</code>（レシピGASの個別パスは廃止済み）</p>
             </div>
-            <div id="hubPassTestStatus" hidden style="margin-top:5px;font-size:12px;font-weight:700;line-height:1.45;"></div>
-            <p class="hub-acc-text" style="margin:4px 0 0;">レシピGASの個別パスワードは廃止しました。この統合パスワード1つだけで全機能が連動します。</p>
+
+            <div class="hub-field">
+              <label for="hubGasUrlInput" style="display:flex;justify-content:space-between;align-items:center;">
+                <span>🍳 レシピ・冷蔵庫・レシートGAS URL</span>
+                <span id="hubMainGasBadge" style="font-size:11px;font-weight:800;color:#047857;">設定済</span>
+              </label>
+              <input id="hubGasUrlInput" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" />
+            </div>
+
+            <div class="hub-field">
+              <label for="hubPaircalGasAInput" style="display:flex;justify-content:space-between;align-items:center;">
+                <span>🐻 ゆうと側 Google同期GAS URL（カレンダー／ToDo）</span>
+                <span id="hubGasABadge" style="font-size:11px;font-weight:800;color:#047857;">設定済</span>
+              </label>
+              <input id="hubPaircalGasAInput" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" />
+            </div>
+
+            <div class="hub-field">
+              <label for="hubPaircalGasBInput" style="display:flex;justify-content:space-between;align-items:center;">
+                <span>🐰 さや側 Google同期GAS URL（カレンダー／ToDo）</span>
+                <span id="hubGasBBadge" style="font-size:11px;font-weight:800;color:#D97706;">未設定</span>
+              </label>
+              <input id="hubPaircalGasBInput" type="url" placeholder="さやのGoogleアカウントでデプロイした /exec URL を貼付" autocomplete="off" />
+              <p class="hub-acc-text" style="margin:4px 0 0;">※ここにURLを入れて保存すると、さやのGoogle ToDoリストとも完全双方向同期されます。</p>
+            </div>
           </div>
 
+          <button id="hubSaveConnBtn" class="hub-save-btn" type="button" style="width:100%;margin-top:10px;">💾 初期設定・連携URLを保存して反映</button>
+        </div>
+      </details>
+
+      <!-- 2. テーマ・起動時表示（写真・コメント編集） -->
+      <details class="hub-acc">
+        <summary>🎨 テーマ・起動時表示（写真・コメント）</summary>
+        <div class="hub-acc-body">
           <div class="hub-field">
             <label for="hubThemeSelect">アプリ共通アクセントカラー</label>
             <select id="hubThemeSelect">
@@ -492,16 +533,7 @@
             <button id="hubPreviewSplashBtn" class="hub-soft-btn" type="button" style="width:100%;">👀 起動時画面をプレビュー</button>
           </div>
 
-          <details class="hub-mini-acc" style="margin-top:10px;">
-            <summary>🔌 GAS接続URL（通常は変更不要）</summary>
-            <p class="hub-acc-text">保存するとレシート・家計簿・レシピすべてに自動反映されます。</p>
-            <div class="hub-field">
-              <label for="hubGasUrlInput">GAS WebアプリURL</label>
-              <input id="hubGasUrlInput" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
-            </div>
-          </details>
-
-          <button id="hubSaveSettingsBtn" class="hub-save-btn" type="button" style="width:100%;margin-top:10px;">✅ 共通・起動時設定を保存して反映</button>
+          <button id="hubSaveSettingsBtn" class="hub-save-btn" type="button" style="width:100%;margin-top:10px;">✅ テーマ・起動時設定を保存して反映</button>
         </div>
       </details>
 
@@ -684,7 +716,7 @@
         <h2>📖 あしあと 使い方・説明書</h2>
         <button id="hubCloseManualBtn" class="hub-close" type="button" aria-label="閉じる">✕</button>
       </div>
-      <p class="hub-manual-lead">知りたい項目をタップして開けます（v8.0.23）</p>
+      <p class="hub-manual-lead">知りたい項目をタップして開けます（v8.0.24）</p>
 
       <details class="hub-acc" open>
         <summary>1. 基本操作と下部ナビ（1段統一）</summary>
@@ -814,6 +846,6 @@
   </div>
 
   <div id="hubToast" class="hub-toast" hidden></div>
-  <script src="./app.js?v=8.0.23"></script>
+  <script src="./app.js?v=8.0.24"></script>
 </body>
 </html>
