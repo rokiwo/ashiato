@@ -1,10 +1,10 @@
-const CACHE_NAME = 'ashiato-v8.4.6';
+const CACHE_NAME = 'ashiato-v8.4.7';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=8.4.6',
-  './app.js?v=8.4.6',
-  './manifest.json?v=8.4.6',
+  './styles.css?v=8.4.7',
+  './app.js?v=8.4.7',
+  './manifest.json?v=8.4.7',
   './icon-192.png',
   './icon-512.png',
   './icon-maskable-512.png',
@@ -15,7 +15,9 @@ const ASSETS = [
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE_NAME)
-      .then((c) => Promise.all(ASSETS.map((u) => fetch(u, { cache: 'no-store' }).then((r) => c.put(u, r)).catch(() => {}))))
+      .then((c) => Promise.all(ASSETS.map((u) => fetch(u, { cache: 'no-store' }).then((r) => {
+        if (r && r.ok) return c.put(u, r);
+      }).catch(() => {}))))
       .then(() => self.skipWaiting())
   );
 });
@@ -35,10 +37,13 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     fetch(netReq)
       .then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE_NAME).then((c) => c.put(e.request, copy));
+        // 正常レスポンスのみキャッシュ保存（404/500/Wi-Fi認証画面で正常キャッシュを汚染しない）
+        if (res && res.ok && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(e.request, copy));
+        }
         return res;
       })
-      .catch(() => caches.match(e.request))
+      .catch(() => caches.match(e.request).then((hit) => hit || caches.match(e.request, { ignoreSearch: isDoc })))
   );
 });

@@ -2206,7 +2206,7 @@ html.is-ios .nav-cam-ico svg {
 }
 
 html.is-ios .hub-modal {
-  max-height: calc(100dvh - 16px - env(safe-area-inset-top, 0px));
+  max-height: 100%;
   padding: 13px 14px calc(12px + env(safe-area-inset-bottom, 0px));
 }
 

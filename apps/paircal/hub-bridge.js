@@ -538,14 +538,22 @@
   function syncToolbarState() {
     const shiftBtn = document.getElementById('hubPcShiftBtn');
     const shiftPanelOpen = !!document.querySelector('.z-40.pc-dock-pill');
-    if (shiftBtn) shiftBtn.classList.toggle('active', shiftPanelOpen);
+    if (shiftBtn) {
+      const wasActive = shiftBtn.classList.contains('active');
+      if (wasActive !== shiftPanelOpen) shiftBtn.classList.toggle('active', shiftPanelOpen);
+    }
 
     const viewBtn = document.getElementById('hubPcViewBtn');
     if (viewBtn) {
       const isList = isListViewActive();
-      viewBtn.innerHTML = isList
-        ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>'
-        : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>';
+      const nextMode = isList ? 'list' : 'grid';
+      // 状態が変わった時だけDOM更新（毎回innerHTMLを書き換えるとMutationObserver→rAFの60fps無限ループになるため）
+      if (viewBtn.dataset.viewMode !== nextMode) {
+        viewBtn.dataset.viewMode = nextMode;
+        viewBtn.innerHTML = isList
+          ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>'
+          : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>';
+      }
     }
   }
 
@@ -582,6 +590,7 @@
   }
 
   window.addEventListener('message', (ev) => {
+    if (ev.origin && ev.origin !== window.location.origin) return;
     const msg = ev && ev.data;
     if (!msg || msg.type !== 'hub:paircal-action') return;
     executeHubAction(msg.action);
@@ -597,10 +606,16 @@
     rafQueued = true;
     requestAnimationFrame(() => {
       rafQueued = false;
-      const ok = applyCompactHeader();
-      if (ok && !readySent) {
-        readySent = true;
-        window.parent.postMessage({ type: 'life-hub:paircal-ready' }, '*');
+      observer.disconnect();
+      try {
+        const ok = applyCompactHeader();
+        if (ok && !readySent) {
+          readySent = true;
+          window.parent.postMessage({ type: 'life-hub:paircal-ready' }, '*');
+        }
+      } finally {
+        const root = document.getElementById('root') || document.body;
+        if (root) observer.observe(root, { childList: true, subtree: true });
       }
     });
   });
@@ -612,12 +627,20 @@
       readySent = true;
       window.parent.postMessage({ type: 'life-hub:paircal-ready' }, '*');
     }
-    // ユーザー操作後にホームの予定・タスクを再描画（120ms超高速反映）
-    document.addEventListener('click', () => {
+    // データ変更の可能性がある操作（ボタン・チェックボックス・フォーム送信）時のみデバウンス通知
+    document.addEventListener('click', (ev) => {
+      const t = ev && ev.target;
+      if (!t || !t.closest || !t.closest('button, input, [role="checkbox"], [role="switch"]')) return;
       clearTimeout(notifyTimer);
       notifyTimer = setTimeout(() => {
         window.parent.postMessage({ type: 'life-hub:paircal-updated' }, '*');
-      }, 120);
+      }, 350);
+    }, true);
+    document.addEventListener('submit', () => {
+      clearTimeout(notifyTimer);
+      notifyTimer = setTimeout(() => {
+        window.parent.postMessage({ type: 'life-hub:paircal-updated' }, '*');
+      }, 350);
     }, true);
   }
 

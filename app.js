@@ -327,7 +327,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.6',
+      version: 'v8.4.7',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -349,7 +349,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.6',
+      version: 'v8.4.7',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -751,7 +751,7 @@
       if (data && data.status === 'ok' && data.result && data.result.synced && data.result.item) {
         const it = data.result.item;
         const isNewLabel = data.result.autoCreated ? '・新規登録' : '';
-        reloadFrame('recipe');
+        scheduleReloadFrame('recipe');
         refreshGasSummaryCards(cur, true);
         showToast(
           `🥬 冷蔵庫に「${it.name}」を入れました（${it.category}${isNewLabel}）`,
@@ -973,8 +973,10 @@
     try {
       const idbCfg = await readIdbKey('HubLocalDB', 'kv', HUB_CFG_KEY);
       if (idbCfg && typeof idbCfg === 'object' && (idbCfg.owner === 'yuto' || idbCfg.owner === 'saya')) {
-        activeHubConfigCache = idbCfg;
+        // 正規化（旧パスコード移行・splashProfiles補完）を必ず通す
+        activeHubConfigCache = null;
         safeSetLs(HUB_CFG_KEY, JSON.stringify(idbCfg));
+        loadHubConfig();
         return true;
       }
     } catch (ignore) {}
@@ -1561,7 +1563,7 @@
     const todayData = extractTodayScheduleData(pStore, myPid);
     const hasTodayItems = todayData.shifts.length > 0 || todayData.events.length > 0;
 
-    if (!forcePreview && !photoUrl && !(cfg.splashShowToday && hasTodayItems)) return;
+    if (!forcePreview && !photoUrl && !(sp.splashShowToday && hasTodayItems)) return;
 
     const splash = document.getElementById('hubSplash');
     const img = document.getElementById('hubSplashImg');
@@ -1584,7 +1586,7 @@
     if (msgEl) msgEl.textContent = msgText;
 
     if (todayBox && todayList) {
-      if (cfg.splashShowToday) {
+      if (sp.splashShowToday) {
         const lines = [];
         todayData.shifts.forEach((s) => lines.push(`<div class="hub-splash-item">🗓️ ${escapeHtml(s.text)}</div>`));
         todayData.events.slice(0, 3).forEach((ev) => {
@@ -1623,7 +1625,7 @@
     };
     splash.onclick = dismiss;
 
-    const dur = Number(cfg.splashDurationMs);
+    const dur = Number(sp.splashDurationMs);
     if (!forcePreview && dur > 0) {
       splashTimer = setTimeout(dismiss, dur);
     }
@@ -1860,7 +1862,8 @@
 
   function isKakeiReserveAllocTx(t, accounts) {
     if (!t) return false;
-    if (t.reserveAllocation) return true;
+    if (t.reserveAllocation === true) return true;
+    if (t.reserveAllocation === false) return false;
     if (!t.toAccountId || !Array.isArray(accounts)) return false;
     const toAcc = accounts.find((a) => a && a.id === t.toAccountId);
     if (!toAcc || toAcc.type !== 'reserve') return false;
@@ -2031,7 +2034,11 @@
     }
 
     const kSet = loadKakeiSettingsObj(owner);
-    const budget = Math.max(0, Math.round(Number(kSet.monthlyBudget) || 0));
+    const budget = (kSet && typeof kSet.monthlyBudget === 'number')
+      ? Math.max(0, Math.round(kSet.monthlyBudget))
+      : ((kSet && kSet.monthlyBudget !== undefined && kSet.monthlyBudget !== '')
+        ? Math.max(0, Math.round(Number(kSet.monthlyBudget) || 0))
+        : 100000);
 
     if (!kStore || !Array.isArray(kStore.accounts)) {
       if (remainLabelEl) remainLabelEl.textContent = budget > 0 ? '今月の予算残り' : '今月の予算';
@@ -2070,7 +2077,7 @@
       if (isKakeiReserveAllocTx(t, kStore.accounts)) return;
 
       const amt = Number(t.amount) || 0;
-      if (amt <= 0) return;
+      if (amt === 0) return;
       const cat = t.category || 'その他';
       byCatAll[cat] = (byCatAll[cat] || 0) + amt;
 
@@ -2818,6 +2825,7 @@
   // 子iframeからの連携イベント受信
   // =========================================================
   window.addEventListener('message', (ev) => {
+    if (ev.origin && ev.origin !== window.location.origin) return;
     const msg = ev && ev.data;
     if (!msg || typeof msg !== 'object') return;
 
@@ -2880,9 +2888,13 @@
       refreshGasSummaryCards(next, true);
     } else if (msg.type === 'life-hub:paircal-updated') {
       paircalStoreCacheAt = 0;
-      refreshCalendarCard(true);
+      if (currentTab === 'home') refreshCalendarCard(true);
     } else if (msg.type === 'life-hub:kakeibo-updated') {
-      refreshBudgetCard();
+      const receiptWin = document.getElementById('frame-receipt')?.contentWindow;
+      if (ev.source && receiptWin && ev.source === receiptWin) {
+        reloadFrame('kakeibo');
+      }
+      if (currentTab === 'home') refreshBudgetCard();
       schedulePersonalDriveBackup(4000);
     } else if (msg.type === 'life-hub:recipe-updated') {
       if (typeof msg.inStockCount === 'number') {
@@ -3535,10 +3547,18 @@
     renderFlyerReviewList();
   }
 
+  let flyerCommitInFlight = false;
+
   async function commitSelectedFlyerItems() {
+    if (flyerCommitInFlight) return;
     const calDrafts = (flyerDraft.calDrafts || []).filter((c) => String(c.title || '').trim());
     const shopDrafts = (flyerDraft.shopDrafts || []).filter((s) => String(s.title || '').trim());
     if (calDrafts.length === 0 && shopDrafts.length === 0) return;
+
+    flyerCommitInFlight = true;
+    const commitBtn = document.getElementById('hubFlyerConfirmCommitBtn');
+    if (commitBtn) commitBtn.disabled = true;
+    try {
 
     const selVal = flyerDraft.selVal || 'cat_super_halows';
     const cfg = loadHubConfig();
@@ -3646,6 +3666,10 @@
     if (createdCount > 0) parts.push(`「${targetCatLabel}」へ ${createdCount}件`);
     if (addedShopCount > 0) parts.push(`買い物リストへ ${addedShopCount}品`);
     showToast(`✅ ${parts.join('・')} 登録しました！`);
+    } finally {
+      flyerCommitInFlight = false;
+      if (commitBtn) commitBtn.disabled = false;
+    }
   }
 
   async function init() {
@@ -3709,10 +3733,13 @@
       const fr = document.getElementById('frame-' + key);
       if (fr) {
         fr.addEventListener('load', () => {
+          // 正常時は子アプリからの life-hub:*-ready で即フラッシュ。万一readyが届かない場合のみ2.5秒後に安全フォールバック
           setTimeout(() => {
-            frameReady[key] = true;
-            flushPendingMessages(key);
-          }, 50);
+            if (!frameReady[key]) {
+              frameReady[key] = true;
+              flushPendingMessages(key);
+            }
+          }, 2500);
         });
       }
     });
@@ -4733,22 +4760,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.6',
+        url: './gas/ashiato_main_gas.gs?v=8.4.7',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.6',
+        url: './gas/paircal_sync_gas.gs?v=8.4.7',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.6',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.7',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.6',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.7',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }
