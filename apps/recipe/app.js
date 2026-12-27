@@ -4459,15 +4459,27 @@
       });
     }
 
+    function normalizeRecipeCategoryOption(rawCat) {
+      const s = String(rawCat || '').trim();
+      if (!s) return '主菜';
+      if (['主菜', '副菜', '汁物', 'ご飯・麺', 'スイーツ'].includes(s)) return s;
+      if (/ご飯|ごはん|丼|チャーハン|麺|パスタ|うどん|そば|ラーメン|主食|カレー|オムライス/.test(s)) return 'ご飯・麺';
+      if (/汁|スープ|味噌汁|みそ汁|豚汁|シチュー/.test(s)) return '汁物';
+      if (/副菜|サラダ|おつまみ|和え物|漬物|小鉢/.test(s)) return '副菜';
+      if (/スイーツ|デザート|お菓子|おやつ|ケーキ|プリン/.test(s)) return 'スイーツ';
+      return '主菜';
+    }
+
     function fillRegisterFormFromParsed(parsed) {
       if (!parsed) return;
       const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
       setVal('regEmoji', parsed.emoji || '🍳');
       setVal('regTitle', parsed.title || '');
-      setVal('regCategory', parsed.category || '主菜');
+      setVal('regCategory', normalizeRecipeCategoryOption(parsed.category));
       setVal('regCookTime', parsed.cookTime || '');
       setVal('regServings', parsed.servings || '2人分');
-      setVal('regRating', String(parsed.rating || 5));
+      const rNum = Math.min(5, Math.max(1, Math.round(Number(parsed.rating) || 5)));
+      setVal('regRating', String(rNum));
       const favEl = document.getElementById('regFavorite');
       if (favEl) favEl.checked = Boolean(parsed.isFavorite);
       setVal('regTags', Array.isArray(parsed.tags) ? parsed.tags.join(', ') : '');
@@ -4483,21 +4495,69 @@
       setVal('regSteps', steps);
     }
 
+    function openManualPasteBoxAndFocus() {
+      const det = document.getElementById('manualRecipePasteDetails');
+      const ta = document.getElementById('registerJsonInput');
+      if (det) det.open = true;
+      if (ta) {
+        setTimeout(() => {
+          try {
+            ta.focus();
+            ta.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          } catch {}
+        }, 60);
+      }
+    }
+
+    function applyPastedRecipeText(rawText, viaManualBox = false) {
+      const text = String(rawText || '').trim();
+      if (!text) {
+        showToast('テキストが空です');
+        return false;
+      }
+      const parsed = parseRecipeInputText(text);
+      fillRegisterFormFromParsed(parsed);
+      const ingCount = Array.isArray(parsed.ingredients) ? parsed.ingredients.length : 0;
+      const stepCount = Array.isArray(parsed.steps) ? parsed.steps.length : 0;
+      showToast(`✅ 「${parsed.title}」を入力しました（材料${ingCount}・手順${stepCount}）`);
+      if (viaManualBox) {
+        const det = document.getElementById('manualRecipePasteDetails');
+        if (det) det.open = false;
+      }
+      return true;
+    }
+
     const pasteRecipeClipboardBtn = document.getElementById('pasteRecipeClipboardBtn');
     if (pasteRecipeClipboardBtn) {
       pasteRecipeClipboardBtn.addEventListener('click', async () => {
         try {
+          if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+            throw new Error('clipboard_unavailable');
+          }
           const text = await navigator.clipboard.readText();
           if (text && text.trim()) {
-            const parsed = parseRecipeInputText(text);
-            fillRegisterFormFromParsed(parsed);
-            showToast(`「${parsed.title}」をフォームへ自動入力しました`);
+            applyPastedRecipeText(text, false);
           } else {
-            showToast('クリップボードが空です');
+            openManualPasteBoxAndFocus();
+            showToast('クリップボードが空です。下の枠へ直接ペーストしてください');
           }
         } catch {
-          showToast('「手動で貼って読み込む」欄に貼り付けてください');
+          openManualPasteBoxAndFocus();
+          showToast('📋 下の枠に長押し「ペースト」すると自動でフォームに入ります！');
         }
+      });
+    }
+
+    const manualPasteTa = document.getElementById('registerJsonInput');
+    if (manualPasteTa) {
+      manualPasteTa.addEventListener('paste', (ev) => {
+        const pasted = (ev.clipboardData && ev.clipboardData.getData('text')) || '';
+        setTimeout(() => {
+          const val = (manualPasteTa.value || pasted || '').trim();
+          if (val && val.includes('\n')) {
+            applyPastedRecipeText(val, true);
+          }
+        }, 30);
       });
     }
 
@@ -4509,16 +4569,20 @@
           showToast('テキストを貼り付けてください');
           return;
         }
-        const parsed = parseRecipeInputText(raw);
-        fillRegisterFormFromParsed(parsed);
-        showToast(`「${parsed.title}」をフォームへ反映しました`);
+        applyPastedRecipeText(raw, true);
       });
     }
 
     function parseRecipeInputText(raw) {
-      const cleaned = String(raw || '')
-        .replace(/^```(?:json|text|markdown)?\s*/i, '')
-        .replace(/```\s*$/, '')
+      let src = String(raw || '').trim();
+      // 前後に説明文があっても ```...``` コードブロックがあれば中身を優先抽出
+      const fencedMatch = src.match(/```(?:json|text|markdown|md)?\s*([\s\S]*?)```/i);
+      if (fencedMatch && fencedMatch[1] && fencedMatch[1].trim()) {
+        src = fencedMatch[1].trim();
+      }
+      const cleaned = src
+        .replace(/^```(?:json|text|markdown|md)?\s*/i, '')
+        .replace(/```\s*$/i, '')
         .trim();
 
       // 1. JSON 形式
@@ -4530,44 +4594,78 @@
         }
       }
 
-      // 2. 元の「おいしかったレシピ帳」公式テキスト形式 (# [レシピ帳] ...)
-      if (cleaned.includes('[材料]') || cleaned.includes('[作り方]') || /^#\s*\[レシピ帳\]/m.test(cleaned)) {
-        const lines = cleaned.split(/\r?\n/).map(l => l.trim());
-        const out = { title: '無題のレシピ', emoji: '🍳', category: '主菜', cookTime: '', servings: '2人分', rating: 5, tags: [], source: 'Gemini', memo: '', ingredients: [], steps: [] };
+      // 2. テキスト形式（# [レシピ帳] / 【材料】 / ### 材料 / [作り方] / 【手順】など幅広い形式に柔軟対応）
+      const isIngredientHeader = (s) => /^(?:#+\s*)?(?:\*{1,2})?(?:[\[【]?\s*(?:材料|食材|ざいりょう)(?:\s*[（(][^）)]*[）)])?\s*[\]】]?)(?:\s*[（(][^）)]*[）)])?(?:\*{1,2})?[:：]?$/i.test(s);
+      const isStepHeader = (s) => /^(?:#+\s*)?(?:\*{1,2})?(?:[\[【]?\s*(?:作り方|手順|つくりかた|調理手順)(?:\s*[（(][^）)]*[）)])?\s*[\]】]?)(?:\*{1,2})?[:：]?$/i.test(s);
+      const isTitleHeader = (s) => /^(?:#+\s*)?(?:[\[【]\s*レシピ帳\s*[\]】]|#\s+)/.test(s);
+
+      const rawLines = cleaned.split(/\r?\n/).map(l => l.trim());
+      const hasStructuredHints = rawLines.some(l => isIngredientHeader(l) || isStepHeader(l) || isTitleHeader(l) || /^(?:カテゴリ|調理時間|人数|評価|タグ)[:：]/.test(l.replace(/^\*\*|\*\*$/g, '')));
+
+      if (hasStructuredHints) {
+        const out = { title: '', emoji: '🍳', category: '主菜', cookTime: '', servings: '2人分', rating: 5, tags: [], source: 'Gemini', memo: '', ingredients: [], steps: [] };
         let section = 'meta';
-        for (const line of lines) {
-          if (!line) continue;
-          if (/^#\s*\[レシピ帳\]\s*(.+)/.test(line)) {
-            out.title = line.replace(/^#\s*\[レシピ帳\]\s*/, '').trim();
+        for (const rawLine of rawLines) {
+          if (!rawLine) continue;
+          const line = rawLine.replace(/^\*\*(.+?)\*\*$/, '$1').trim();
+          if (!line || /^[-=]{3,}$/.test(line)) continue;
+
+          if (/^(?:#+\s*)?[\[【]\s*レシピ帳\s*[\]】]\s*(.+)/.test(line)) {
+            out.title = line.replace(/^(?:#+\s*)?[\[【]\s*レシピ帳\s*[\]】]\s*/, '').replace(/^\*+|\*+$/g, '').trim();
             continue;
           }
-          if (line === '[材料]') { section = 'ing'; continue; }
-          if (line === '[作り方]') { section = 'step'; continue; }
+          if (isIngredientHeader(line)) { section = 'ing'; continue; }
+          if (isStepHeader(line)) { section = 'step'; continue; }
+          if (section === 'meta' && /^#+\s+(.+)/.test(line) && !out.title) {
+            out.title = line.replace(/^#+\s+/, '').replace(/^\*+|\*+$/g, '').trim();
+            continue;
+          }
 
           if (section === 'meta') {
-            const m = line.match(/^([^:：]+)[:：]\s*(.*)$/);
+            const cleanMetaLine = line.replace(/\*\*/g, '').replace(/^[-・*•]\s*/, '').trim();
+            const m = cleanMetaLine.match(/^([^:：]+)[:：]\s*(.*)$/);
             if (m) {
               const k = m[1].trim();
               const v = m[2].trim();
-              if (k === 'カテゴリ') out.category = v || out.category;
-              else if (k === '調理時間') out.cookTime = v;
-              else if (k === '人数') out.servings = v || out.servings;
-              else if (k === '絵文字') out.emoji = v || out.emoji;
-              else if (k === '評価') out.rating = Number(v) || 5;
-              else if (k === 'タグ') out.tags = v ? v.split(/[,、]/).map(s => s.trim()).filter(Boolean) : [];
-              else if (k === '出典') out.source = v || out.source;
-              else if (k === 'メモ') out.memo = v;
+              if (k === '料理名' || k === 'タイトル' || k === 'レシピ名') out.title = v || out.title;
+              else if (k === 'カテゴリ' || k === 'カテゴリー') out.category = v || out.category;
+              else if (k === '調理時間' || k === '時間') out.cookTime = v;
+              else if (k === '人数' || k === '分量') out.servings = v || out.servings;
+              else if (k === '絵文字' || k === 'アイコン') out.emoji = v || out.emoji;
+              else if (k === '評価') {
+                const stars = (v.match(/★/g) || []).length;
+                const num = Number(v.replace(/[^\d.]/g, ''));
+                out.rating = num >= 1 && num <= 5 ? Math.round(num) : (stars >= 1 ? Math.min(5, stars) : 5);
+              }
+              else if (k === 'タグ') out.tags = v ? v.split(/[,、，\s#]+/).map(s => s.trim()).filter(Boolean) : [];
+              else if (k === '出典' || k === '参考') out.source = v || out.source;
+              else if (k === 'メモ' || k === '感想' || k === 'ポイント') out.memo = v;
+            } else if (!out.title) {
+              out.title = cleanMetaLine.slice(0, 60);
             }
           } else if (section === 'ing') {
-            const body = line.replace(/^[-・*]\s*/, '').trim();
+            const body = line.replace(/\*\*/g, '').replace(/^[-・*•●○]\s*/, '').trim();
             if (!body) continue;
-            const parts = body.split('|').map(s => s.trim());
-            out.ingredients.push({ name: parts[0] || body, amount: parts[1] || '' });
+            if (/[|｜]/.test(body)) {
+              const parts = body.split(/[|｜]/).map(s => s.trim());
+              out.ingredients.push({ name: parts[0] || body, amount: parts.slice(1).join(' ').trim() });
+            } else if (/[:：]/.test(body)) {
+              const idx = body.search(/[:：]/);
+              out.ingredients.push({ name: body.slice(0, idx).trim(), amount: body.slice(idx + 1).trim() });
+            } else {
+              const spMatch = body.match(/^(.+?)[ \u3000]+([^\s\u3000]+)$/);
+              if (spMatch) {
+                out.ingredients.push({ name: spMatch[1].trim(), amount: spMatch[2].trim() });
+              } else {
+                out.ingredients.push({ name: body, amount: '' });
+              }
+            }
           } else if (section === 'step') {
-            const step = line.replace(/^\d+[.)．]\s*/, '').trim();
+            const step = line.replace(/^(?:\d+[.)．、:]\s*|[-・*•]\s*|①|②|③|④|⑤|⑥|⑦|⑧|⑨|⑩\s*)/, '').replace(/\*\*/g, '').trim();
             if (step) out.steps.push(step);
           }
         }
+        if (!out.title) out.title = '無題のレシピ';
         return out;
       }
 

@@ -1,5 +1,5 @@
 /**
- * 🐾 あしあと（Ashiato）個人Googleドライブ自動バックアップ ＆ 月別家計簿スプレッドシート GAS（v8.3.1）
+ * 🐾 あしあと（Ashiato）個人Googleドライブ自動バックアップ ＆ 月別家計簿スプレッドシート GAS（v8.3.2）
  *
  * 【このGAS1つで自動作成される3つのファイル（自分のGoogleドライブ専用・相手からは非公開）】
  * 1. 🔁 引き継ぎ・完全復元用JSON（ashiato_personal_latest.json ＋ 過去14日分の巻き戻しポイント）
@@ -51,7 +51,7 @@ function setupAndCheckAuth() {
   Logger.log('現在のバックアップ件数: ' + files.length);
   return {
     ok: true,
-    version: 'v8.3.1',
+    version: 'v8.3.2',
     folderName: folder.getName(),
     folderId: folder.getId(),
     folderUrl: folder.getUrl(),
@@ -76,7 +76,7 @@ function doGet(e) {
     return jsonResponse_({
       ok: true,
       app: 'Ashiato-Personal-Drive-Backup',
-      version: 'v8.3.1',
+      version: 'v8.3.2',
       folderName: folder.getName(),
       folderId: folder.getId(),
       folderUrl: folder.getUrl(),
@@ -109,7 +109,7 @@ function doPost(e) {
       return jsonResponse_({
         ok: true,
         action: action,
-        version: 'v8.3.1',
+        version: 'v8.3.2',
         folderName: folderInfo.getName(),
         folderId: folderInfo.getId(),
         folderUrl: folderInfo.getUrl(),
@@ -233,7 +233,7 @@ function doPost(e) {
       var afterList = listBackupFilesInFolder_(saveFolder);
       return jsonResponse_({
         ok: true,
-        version: 'v8.3.1',
+        version: 'v8.3.2',
         savedAt: savedAtIso,
         snapshotDate: jstDateStr,
         txCount: incomingTxCount,
@@ -293,9 +293,10 @@ function syncMonthlySpreadsheets_(rootFolder, payload, jstDateStr) {
   if (monthKeys.length === 0) return [];
 
   var props = PropertiesService.getScriptProperties();
+  var propKey = PROP_MONTH_HASHES_KEY + '_' + rootFolder.getId();
   var prevHashes = {};
   try {
-    var rawH = props.getProperty(PROP_MONTH_HASHES_KEY);
+    var rawH = props.getProperty(propKey);
     if (rawH) prevHashes = JSON.parse(rawH) || {};
   } catch (ignore) {}
 
@@ -322,7 +323,7 @@ function syncMonthlySpreadsheets_(rootFolder, payload, jstDateStr) {
 
   if (updatedMonths.length > 0) {
     try {
-      props.setProperty(PROP_MONTH_HASHES_KEY, JSON.stringify(prevHashes));
+      props.setProperty(propKey, JSON.stringify(prevHashes));
     } catch (ignore) {}
   }
   return updatedMonths;
@@ -449,7 +450,7 @@ function writeMonthlySpreadsheetContent_(ss, ymKey, txList, accMap, accounts, fi
   var ymLabel = ymKey.slice(0, 4) + '年' + Number(ymKey.slice(4, 6)) + '月';
   var summaryRows = [
     ['項目', '金額・値', '補足'],
-    ['対象月', ymLabel, '自動同期（あしあと v8.3.1）'],
+    ['対象月', ymLabel, '自動同期（あしあと v8.3.2）'],
     ['収入合計', totalIncome, '振替を除く収入'],
     ['支出合計', totalExpense, 'カード引落・チャージ振替は二重計上防止のため除外'],
     ['うち変動費', variableExpense, budgetVal > 0 ? ('予算 ' + budgetVal + '円 / 残 ' + (budgetVal - variableExpense) + '円') : '予算未設定'],
@@ -505,29 +506,40 @@ function writeMonthlySpreadsheetContent_(ss, ymKey, txList, accMap, accounts, fi
 //    - スマホのGeminiアプリから @Google ドライブ で一瞬で読める形式に自動更新！
 // =========================================================================
 
-function getOrCreateGeminiReportDoc_(rootFolder) {
+function getOrCreateGeminiReportDoc_(rootFolder, ownerName) {
   var props = PropertiesService.getScriptProperties();
-  var savedId = props.getProperty(PROP_GEMINI_DOC_ID_KEY);
+  var docPropKey = PROP_GEMINI_DOC_ID_KEY + '_' + rootFolder.getId();
+  var docTitle = ownerName ? (GEMINI_REPORT_DOC_NAME + '（' + ownerName + '）') : GEMINI_REPORT_DOC_NAME;
+  var savedId = props.getProperty(docPropKey);
   if (savedId) {
     try {
       var fById = DriveApp.getFileById(savedId);
       if (fById && !fById.isTrashed()) {
+        if (ownerName && fById.getName() !== docTitle) {
+          try { fById.setName(docTitle); } catch (ignore) {}
+        }
         return DocumentApp.openById(savedId);
       }
     } catch (ignore) {}
   }
-  var it = rootFolder.getFilesByName(GEMINI_REPORT_DOC_NAME);
-  while (it.hasNext()) {
-    var f = it.next();
-    if (!f.isTrashed() && f.getMimeType() === MimeType.GOOGLE_DOCS) {
-      try { props.setProperty(PROP_GEMINI_DOC_ID_KEY, f.getId()); } catch (ignore) {}
-      return DocumentApp.openById(f.getId());
+  var searchNames = [docTitle, GEMINI_REPORT_DOC_NAME];
+  for (var si = 0; si < searchNames.length; si++) {
+    var it = rootFolder.getFilesByName(searchNames[si]);
+    while (it.hasNext()) {
+      var f = it.next();
+      if (!f.isTrashed() && f.getMimeType() === MimeType.GOOGLE_DOCS) {
+        if (ownerName && f.getName() !== docTitle) {
+          try { f.setName(docTitle); } catch (ignore) {}
+        }
+        try { props.setProperty(docPropKey, f.getId()); } catch (ignore) {}
+        return DocumentApp.openById(f.getId());
+      }
     }
   }
-  var doc = DocumentApp.create(GEMINI_REPORT_DOC_NAME);
+  var doc = DocumentApp.create(docTitle);
   var docFile = DriveApp.getFileById(doc.getId());
   docFile.moveTo(rootFolder);
-  try { props.setProperty(PROP_GEMINI_DOC_ID_KEY, doc.getId()); } catch (ignore) {}
+  try { props.setProperty(docPropKey, doc.getId()); } catch (ignore) {}
   return doc;
 }
 
@@ -686,7 +698,7 @@ function updateGeminiFinanceReportDoc_(rootFolder, payload, jstDateStr) {
     );
   }
 
-  var doc = getOrCreateGeminiReportDoc_(rootFolder);
+  var doc = getOrCreateGeminiReportDoc_(rootFolder, ownerName);
   var body = doc.getBody();
   body.clear();
   body.setText(lines.join('\n'));

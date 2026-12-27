@@ -15,7 +15,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
   <link rel="manifest" href="./manifest.json?v=5" />
-  <link rel="stylesheet" href="./styles.css?v=8.3.1" />
+  <link rel="stylesheet" href="./styles.css?v=8.3.2" />
 </head>
 <body>
   <div class="app-shell">
@@ -327,7 +327,7 @@
         <div class="skill-prompt-section">
           <button type="button" id="openHubManualFromRecipeBtn" class="btn-secondary full" style="display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:4px;">📖 使い方・説明書を開く</button>
           <p class="field-help" id="aiUsageStatusText" style="text-align:right;margin-top:6px;">本日のAI利用: -- / 15回</p>
-          <p class="field-help" style="text-align:right;margin-top:2px;">アプリバージョン: <strong>v8.3.1</strong></p>
+          <p class="field-help" style="text-align:right;margin-top:2px;">アプリバージョン: <strong>v8.3.2</strong></p>
         </div>
 
         <details id="recipeSkillAcc" class="recipe-acc" style="margin-top:14px;">
@@ -398,9 +398,9 @@
             <button type="button" class="btn-secondary" style="flex:0.8;font-size:0.82rem;" id="openGeminiForRecipeBtn">✨ Geminiを開く</button>
           </div>
 
-          <details style="margin-bottom:10px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:8px 10px;">
+          <details id="manualRecipePasteDetails" style="margin-bottom:10px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:8px 10px;">
             <summary style="font-size:0.78rem;font-weight:700;color:var(--text-muted);cursor:pointer;">手動でGemini出力（<code># [レシピ帳]</code>）を貼って読み込む</summary>
-            <textarea id="registerJsonInput" class="ai-prompt-box" style="min-height:95px;margin:8px 0 6px;" placeholder="# [レシピ帳] 豚キムチ炒め&#10;カテゴリ: 主菜&#10;[材料]&#10;- 豚こま肉 | 200g&#10;[作り方]&#10;1. 炒める"></textarea>
+            <textarea id="registerJsonInput" class="ai-prompt-box" style="min-height:95px;margin:8px 0 6px;" placeholder="ここに長押しで貼り付けると自動で下のフォームへ反映されます&#10;# [レシピ帳] 豚キムチ炒め&#10;カテゴリ: 主菜&#10;[材料]&#10;- 豚こま肉 | 200g&#10;[作り方]&#10;1. 炒める"></textarea>
             <button type="button" class="btn-secondary full" id="parseManualTextBtn" style="min-height:36px;font-size:0.8rem;">この内容を下のフォームへ反映</button>
           </details>
 
@@ -616,7 +616,7 @@
       }
     });
   </script>
-  <script src="./app.js?v=8.3.1"></script>
+  <script src="./app.js?v=8.3.2"></script>
   <!-- Unified receipt flow handled by hub -->
   <script>
     if ('serviceWorker' in navigator) {
