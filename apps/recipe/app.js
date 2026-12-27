@@ -746,15 +746,59 @@
     return false;
   }
 
-  function matchSingleNorm(norm) {
-    if (!norm) return null;
+  function canonicalizeFoodNorm(norm) {
+    return String(norm || '')
+      .replace(/玉葱|玉ねぎ|タマネギ/g, 'たまねぎ')
+      .replace(/人参/g, 'にんじん')
+      .replace(/醤油/g, 'しょうゆ')
+      .replace(/味噌/g, 'みそ')
+      .replace(/玉子|卵/g, 'たまご')
+      .replace(/豆腐/g, 'とうふ')
+      .replace(/生姜/g, 'しょうが')
+      .replace(/胡麻/g, 'ごま')
+      .replace(/葱/g, 'ねぎ')
+      .replace(/大根/g, 'だいこん')
+      .replace(/油揚げ/g, 'あぶらあげ')
+      .replace(/パン粉|ぱん粉/g, 'ぱんこ')
+      .replace(/米粉|こめ粉/g, 'こめこ')
+      .replace(/ごま油|胡麻油/g, 'ごまあぶら')
+      .replace(/牛乳/g, 'ぎゅうにゅう')
+      .replace(/甘酒/g, 'あまざけ')
+      .replace(/塩昆布/g, 'しおこんぶ')
+      .replace(/塩麹/g, 'しおこうじ')
+      .replace(/塩こしょう|塩コショウ|塩胡椒/g, 'しおこしょう')
+      .replace(/切り干し/g, 'きりぼし')
+      .replace(/鶏ガラ|鶏がら/g, 'とりがら');
+  }
 
-    // 1. 完全一致（重複登録がある場合は「あり」を優先）
+  function isFalseFoodSubstringMatch(a, b) {
+    if (!a || !b || a === b) return false;
+    const check = (x, y) => {
+      if (x.includes('たまねぎ') && (y === 'ねぎ' || y === 'ながねぎ' || y === 'あおねぎ' || y === 'しろねぎ' || y === 'こねぎ')) return true;
+      if (x.includes('ごまあぶら') && (y === 'ごま' || y === 'あぶら' || y === '油')) return true;
+      if (x.includes('ぱんこ') && y === 'ぱん') return true;
+      if (x.includes('こめこ') && (y === 'こめ' || y === '米')) return true;
+      if ((x.includes('きりぼし') || x.includes('かいわれ')) && y === 'だいこん') return true;
+      if (x.includes('あぶらあげ') && (y === 'あぶら' || y === '油')) return true;
+      if (x.includes('あまざけ') && (y === 'さけ' || y === '酒')) return true;
+      if ((x.includes('しおこんぶ') || x.includes('しおこうじ') || x.includes('しおこしょう')) && (y === 'しお' || y === '塩')) return true;
+      if (x.includes('ぎゅうにゅう') && (y.includes('ぎゅう') || y.includes('牛')) && !y.includes('ぎゅうにゅう')) return true;
+      if (x.includes('とりがら') && (y === 'とり' || y === 'とりにく' || y === '鶏肉')) return true;
+      return false;
+    };
+    return check(a, b) || check(b, a);
+  }
+
+  function matchSingleNorm(norm) {
+    const canon = canonicalizeFoodNorm(norm);
+    if (!canon) return null;
+
+    // 1. 完全一致（漢字・かな揺れ吸収＆重複登録がある場合は「あり」を優先）
     let exactMatch = null;
     for (const item of state.inventory) {
       const kws = [item.name].concat(item.aliases || []);
       for (const kw of kws) {
-        if (normalizeText(kw) === norm) {
+        if (canonicalizeFoodNorm(normalizeText(kw)) === canon) {
           if (item.inStock) return item;
           if (!exactMatch) exactMatch = item;
         }
@@ -762,19 +806,20 @@
     }
     if (exactMatch) return exactMatch;
 
-    // 2. 長いキーワード優先の部分一致（双方向・在庫あり優先）
+    // 2. 長いキーワード優先の部分一致（誤爆ペア除外・双方向・在庫あり優先）
     let best = null;
     let bestScore = 0;
     for (const item of state.inventory) {
       const kws = [item.name].concat(item.aliases || []);
       for (const kw of kws) {
-        const nkw = normalizeText(kw);
+        const nkw = canonicalizeFoodNorm(normalizeText(kw));
         if (!nkw || nkw.length < 2) continue;
+        if (isFalseFoodSubstringMatch(canon, nkw)) continue;
         let score = 0;
-        if (norm.includes(nkw)) {
+        if (canon.includes(nkw)) {
           score = nkw.length * 4 + (item.inStock ? 1 : 0);
-        } else if (norm.length >= 2 && nkw.includes(norm)) {
-          score = norm.length * 2 + (item.inStock ? 1 : 0);
+        } else if (canon.length >= 2 && nkw.includes(canon)) {
+          score = canon.length * 2 + (item.inStock ? 1 : 0);
         }
         if (score > bestScore) {
           best = item;
