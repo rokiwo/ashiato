@@ -4595,12 +4595,27 @@
       }
 
       // 2. テキスト形式（# [レシピ帳] / 【材料】 / ### 材料 / [作り方] / 【手順】など幅広い形式に柔軟対応）
-      const isIngredientHeader = (s) => /^(?:#+\s*)?(?:\*{1,2})?(?:[\[【]?\s*(?:材料|食材|ざいりょう)(?:\s*[（(][^）)]*[）)])?\s*[\]】]?)(?:\s*[（(][^）)]*[）)])?(?:\*{1,2})?[:：]?$/i.test(s);
-      const isStepHeader = (s) => /^(?:#+\s*)?(?:\*{1,2})?(?:[\[【]?\s*(?:作り方|手順|つくりかた|調理手順)(?:\s*[（(][^）)]*[）)])?\s*[\]】]?)(?:\*{1,2})?[:：]?$/i.test(s);
+      const stripSectionDecor = (s) =>
+        String(s || '')
+          .replace(/\*\*/g, '')
+          .replace(/^(?:[#＃]+\s*|[■□▪▫●○◆◇▲△▼▽▶▷★☆◎・\-•]+\s*|[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F]+\s*)+/gu, '')
+          .trim();
+      const isIngredientHeader = (s) => {
+        const d = stripSectionDecor(s);
+        return /^(?:[\[【]?\s*(?:材料|食材|ざいりょう|材料一覧)(?:\s*[（(][^）)]*[）)])?\s*[\]】]?)(?:\s*[（(][^）)]*[）)])?[:：]?$/i.test(d);
+      };
+      const isStepHeader = (s) => {
+        const d = stripSectionDecor(s);
+        return /^(?:[\[【]?\s*(?:作り方|手順|つくりかた|調理手順|調理方法)(?:\s*[（(][^）)]*[）)])?\s*[\]】]?)(?:\s*[（(][^）)]*[）)])?[:：]?$/i.test(d);
+      };
+      const isMemoHeader = (s) => {
+        const d = stripSectionDecor(s);
+        return /^(?:[\[【]?\s*(?:メモ|ポイント|コツ|コツ・ポイント|感想|アレンジ|備考)\s*[\]】]?)[:：]?$/i.test(d);
+      };
       const isTitleHeader = (s) => /^(?:#+\s*)?(?:[\[【]\s*レシピ帳\s*[\]】]|#\s+)/.test(s);
 
       const rawLines = cleaned.split(/\r?\n/).map(l => l.trim());
-      const hasStructuredHints = rawLines.some(l => isIngredientHeader(l) || isStepHeader(l) || isTitleHeader(l) || /^(?:カテゴリ|調理時間|人数|評価|タグ)[:：]/.test(l.replace(/^\*\*|\*\*$/g, '')));
+      const hasStructuredHints = rawLines.some(l => isIngredientHeader(l) || isStepHeader(l) || isMemoHeader(l) || isTitleHeader(l) || /^(?:カテゴリ|調理時間|人数|評価|タグ)[:：]/.test(l.replace(/\*\*/g, '')));
 
       if (hasStructuredHints) {
         const out = { title: '', emoji: '🍳', category: '主菜', cookTime: '', servings: '2人分', rating: 5, tags: [], source: 'Gemini', memo: '', ingredients: [], steps: [] };
@@ -4616,6 +4631,7 @@
           }
           if (isIngredientHeader(line)) { section = 'ing'; continue; }
           if (isStepHeader(line)) { section = 'step'; continue; }
+          if (isMemoHeader(line)) { section = 'memo'; continue; }
           if (section === 'meta' && /^#+\s+(.+)/.test(line) && !out.title) {
             out.title = line.replace(/^#+\s+/, '').replace(/^\*+|\*+$/g, '').trim();
             continue;
@@ -4661,8 +4677,11 @@
               }
             }
           } else if (section === 'step') {
-            const step = line.replace(/^(?:\d+[.)．、:]\s*|[-・*•]\s*|①|②|③|④|⑤|⑥|⑦|⑧|⑨|⑩\s*)/, '').replace(/\*\*/g, '').trim();
+            const step = line.replace(/^(?:\d+[.)．、:]\s*|[-・*•]\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/, '').replace(/\*\*/g, '').trim();
             if (step) out.steps.push(step);
+          } else if (section === 'memo') {
+            const memoLine = line.replace(/\*\*/g, '').replace(/^[-・*•]\s*/, '').trim();
+            if (memoLine) out.memo = out.memo ? (out.memo + '\n' + memoLine) : memoLine;
           }
         }
         if (!out.title) out.title = '無題のレシピ';
