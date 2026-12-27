@@ -327,7 +327,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.7',
+      version: 'v8.4.8',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -349,7 +349,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.7',
+      version: 'v8.4.8',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -1405,7 +1405,8 @@
           completed: !!ev.isCompleted,
           createdBy: ev.createdBy === 'partnerB' ? nameB : nameA,
           date: ev.shoppingHasDate && ev.date ? ev.date : '',
-          place: String(ev.shoppingPlace || '').trim()
+          place: String(ev.shoppingPlace || '').trim(),
+          memo: String(ev.memo || '').replace(/\n?\[PAIRCAL_SHOPPING:[^\]]*\]/g, '').replace(/(?:^|\s)📍\s*[^\s]+/g, '').trim()
         };
         if (entry.completed) {
           out.shoppingDone.push(entry);
@@ -1705,13 +1706,15 @@
           const metaParts = [];
           if (it.date) metaParts.push(`📅 ${Number(it.date.slice(5, 7))}/${Number(it.date.slice(8, 10))}買う`);
           if (it.place) metaParts.push(`📍 ${it.place}`);
+          if (it.memo) metaParts.push(`📝 ${it.memo}`);
           return `
             <div class="hub-check-row" data-shop-id="${escapeHtml(it.id)}">
               <button type="button" class="hub-check-box" data-shop-toggle="1" aria-label="購入済みにする"></button>
-              <div class="hub-check-body">
+              <div class="hub-check-body" data-shop-edit="1" style="cursor:pointer;" title="タップで日時・場所を編集">
                 <div class="hub-check-title">${escapeHtml(it.title)}</div>
-                ${metaParts.length > 0 ? `<div class="hub-check-meta">${escapeHtml(metaParts.join(' ／ '))}</div>` : ''}
+                ${metaParts.length > 0 ? `<div class="hub-check-meta">${escapeHtml(metaParts.join(' ／ '))}</div>` : '<div class="hub-check-meta hub-check-meta-hint">タップで日時・場所を設定</div>'}
               </div>
+              <button type="button" class="hub-check-edit" data-shop-edit="1" title="日時・場所を編集" aria-label="日時・場所を編集">✏️</button>
               <button type="button" class="hub-check-del" data-shop-del="1" title="削除" aria-label="削除">✕</button>
             </div>
           `;
@@ -2785,7 +2788,7 @@
       }
       return true;
     }
-    const ids = ['hubFlyerModal', 'hubManualModal', 'hubQuickSheet', 'hubSettingsModal'];
+    const ids = ['hubShopEditModal', 'hubFlyerModal', 'hubManualModal', 'hubQuickSheet', 'hubSettingsModal'];
     for (const id of ids) {
       const el = document.getElementById(id);
       if (el && !el.hidden) {
@@ -4065,10 +4068,122 @@
       shopForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const input = document.getElementById('homeShopInput');
+        const dateEl = document.getElementById('homeShopDateInput');
+        const placeEl = document.getElementById('homeShopPlaceInput');
         const val = input.value.trim();
         if (!val) return;
+        const dateVal = dateEl ? String(dateEl.value || '').trim() : '';
+        const placeVal = placeEl ? String(placeEl.value || '').trim() : '';
         input.value = '';
-        await handleHomeAddShopping(val);
+        if (dateEl) dateEl.value = '';
+        if (placeEl) placeEl.value = '';
+        await handleHomeAddShopping(val, {
+          date: dateVal,
+          hasDate: Boolean(dateVal),
+          place: placeVal
+        });
+      });
+    }
+
+    // ホーム買い物アイテム編集モーダル
+    let editingShopItemId = '';
+    const shopEditModal = document.getElementById('hubShopEditModal');
+    const closeShopEditModal = () => {
+      editingShopItemId = '';
+      if (shopEditModal) shopEditModal.hidden = true;
+    };
+
+    async function openHomeShopEditModal(itemId) {
+      if (!shopEditModal || !itemId) return;
+      const pStore = await ensurePaircalStore();
+      const ev = pStore.events && pStore.events[itemId];
+      if (!ev || ev.deletedAt) return;
+      editingShopItemId = itemId;
+
+      const titleInp = document.getElementById('hubShopEditTitle');
+      const dateInp = document.getElementById('hubShopEditDate');
+      const placeInp = document.getElementById('hubShopEditPlace');
+      const memoInp = document.getElementById('hubShopEditMemo');
+      const chipsWrap = document.getElementById('hubShopEditPlaceChips');
+
+      if (titleInp) titleInp.value = String(ev.title || '').replace(/^[🛒🛍️]\s*/, '').trim();
+      if (dateInp) dateInp.value = (ev.shoppingHasDate && ev.date) ? String(ev.date).slice(0, 10) : '';
+      if (placeInp) placeInp.value = String(ev.shoppingPlace || '').trim();
+      const rawMemo = String(ev.memo || '').replace(/\n?\[PAIRCAL_SHOPPING:[^\]]*\]/g, '').trim();
+      if (memoInp) memoInp.value = rawMemo;
+
+      if (chipsWrap) {
+        const superNames = (Array.isArray(pStore.categories) ? pStore.categories : [])
+          .filter((c) => c && c.isSupermarket && (c.supermarketName || c.label))
+          .map((c) => String(c.supermarketName || c.label).replace(/特売$/, '').trim());
+        const defaults = ['ハローズ', 'イオン', 'ダイソー', '業務スーパー', 'ドラッグストア'];
+        const uniq = [...new Set([...superNames, ...defaults].filter(Boolean))].slice(0, 8);
+        chipsWrap.innerHTML = uniq.map((st) => `<button type="button" class="hub-chip-btn" data-shop-place-chip="${escapeHtml(st)}">📍 ${escapeHtml(st)}</button>`).join('') +
+          '<button type="button" class="hub-chip-btn" data-shop-place-chip="">クリア</button>';
+      }
+
+      shopEditModal.hidden = false;
+    }
+
+    if (shopEditModal) {
+      document.getElementById('hubCloseShopEditBtn')?.addEventListener('click', closeShopEditModal);
+      document.getElementById('hubCancelShopEditBtn')?.addEventListener('click', closeShopEditModal);
+      shopEditModal.addEventListener('click', (e) => { if (e.target === shopEditModal) closeShopEditModal(); });
+      document.getElementById('hubShopEditDateClearBtn')?.addEventListener('click', () => {
+        const d = document.getElementById('hubShopEditDate');
+        if (d) d.value = '';
+      });
+      shopEditModal.addEventListener('click', (e) => {
+        const dateBtn = e.target.closest('[data-shop-date-preset]');
+        if (dateBtn) {
+          const mode = dateBtn.dataset.shopDatePreset;
+          const dInp = document.getElementById('hubShopEditDate');
+          if (!dInp) return;
+          if (mode === 'none') {
+            dInp.value = '';
+          } else {
+            const dt = new Date();
+            if (mode === 'tomorrow') dt.setDate(dt.getDate() + 1);
+            dInp.value = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+          }
+          return;
+        }
+        const placeBtn = e.target.closest('[data-shop-place-chip]');
+        if (placeBtn) {
+          const pInp = document.getElementById('hubShopEditPlace');
+          if (pInp) pInp.value = placeBtn.dataset.shopPlaceChip || '';
+        }
+      });
+
+      document.getElementById('hubSaveShopEditBtn')?.addEventListener('click', async () => {
+        if (!editingShopItemId) return;
+        const titleVal = String(document.getElementById('hubShopEditTitle')?.value || '').trim();
+        if (!titleVal) {
+          showToast('商品名を入力してください');
+          return;
+        }
+        const dateVal = String(document.getElementById('hubShopEditDate')?.value || '').trim();
+        const placeVal = String(document.getElementById('hubShopEditPlace')?.value || '').trim();
+        const memoVal = String(document.getElementById('hubShopEditMemo')?.value || '').trim();
+        const pStore = await ensurePaircalStore();
+        const ev = pStore.events && pStore.events[editingShopItemId];
+        if (!ev) { closeShopEditModal(); return; }
+        const nowIso = new Date().toISOString();
+        ev.title = titleVal;
+        ev.date = dateVal || ev.date || todayYmd();
+        ev.shoppingHasDate = Boolean(dateVal);
+        if (placeVal) ev.shoppingPlace = placeVal;
+        else delete ev.shoppingPlace;
+        if (memoVal) ev.memo = memoVal;
+        else delete ev.memo;
+        ev.googleTaskSynced = false;
+        ev.googleTaskSyncedBy = undefined;
+        ev.updatedAt = nowIso;
+        await savePaircalStore(pStore);
+        closeShopEditModal();
+        await refreshCalendarCard(false);
+        notifyPaircalStoreChanged(true);
+        showToast(`✏️ 「${titleVal}」を更新しました（ふたりに同期）`);
       });
     }
 
@@ -4084,6 +4199,8 @@
           handleHomeToggleShopping(id, nextDone);
         } else if (e.target.closest('[data-shop-del]')) {
           handleHomeDeleteShopping(id);
+        } else if (e.target.closest('[data-shop-edit]')) {
+          void openHomeShopEditModal(id);
         }
       });
     });
@@ -4760,22 +4877,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.7',
+        url: './gas/ashiato_main_gas.gs?v=8.4.8',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.7',
+        url: './gas/paircal_sync_gas.gs?v=8.4.8',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.7',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.8',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.7',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.8',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }
