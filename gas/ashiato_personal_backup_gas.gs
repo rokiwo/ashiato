@@ -24,13 +24,16 @@
  */
 
 var DEFAULT_BACKUP_FOLDER_NAME = 'あしあと_個人バックアップ';
+var DEFAULT_FOLDER_ID_YUTO = '1l1kov-KzHVYi4r7evDNh0a69HmktgWx3';
+var DEFAULT_FOLDER_ID_SAYA = '1a-_MO0lcIpRZAF1TBmKK7N8PtR78xkfN';
+var DEFAULT_FOLDER_ID_FULL_APP = '1UlyQ_Oi1fjs6-FzZ4Tfwh9i0JtkJnETY';
 var MONTHLY_SHEETS_SUBFOLDER_NAME = '月別家計簿';
 var LATEST_BACKUP_FILENAME = 'ashiato_personal_latest.json';
 var GEMINI_REPORT_DOC_NAME = 'あしあと_家計相談レポート';
 var DAILY_PREFIX = 'ashiato_personal_';
 var MAX_DAILY_SNAPSHOTS = 14;
 var MAX_MONTHLY_SHEETS_PER_RUN = 6;
-var PROP_MONTH_HASHES_KEY = 'ASHIATO_SYNCED_MONTH_HASHES_V1';
+var PROP_MONTH_HASHES_KEY = 'ASHIATO_SYNCED_MONTH_HASHES_V2';
 var PROP_GEMINI_DOC_ID_KEY = 'ASHIATO_GEMINI_REPORT_DOC_ID_V1';
 
 /**
@@ -100,8 +103,9 @@ function doPost(e) {
     var body = JSON.parse(raw);
     if (!body || typeof body !== 'object') body = {};
     var action = String(body.action || 'ping');
+    var reqOwner = String(body.owner || (body.payload && body.payload.owner) || 'yuto').toLowerCase() === 'saya' ? 'saya' : 'yuto';
     var folderTarget = String(body.folderTarget || body.folderId || body.folderName || '').trim();
-    var parsedFolder = parseFolderTarget_(folderTarget);
+    var parsedFolder = parseFolderTarget_(folderTarget, reqOwner);
 
     if (action === 'ping' || action === 'listBackups') {
       var folderInfo = resolveBackupFolder_(parsedFolder.folderName, parsedFolder.folderId);
@@ -119,20 +123,25 @@ function doPost(e) {
 
     if (action === 'loadBackup') {
       var loadFolder = resolveBackupFolder_(parsedFolder.folderName, parsedFolder.folderId);
+      var allowedFiles = listBackupFilesInFolder_(loadFolder);
       var targetFileId = String(body.fileId || '').trim();
       var targetFile = null;
       if (targetFileId) {
+        var foundAllowed = false;
+        for (var ai = 0; ai < allowedFiles.length; ai++) {
+          if (allowedFiles[ai].fileId === targetFileId) { foundAllowed = true; break; }
+        }
+        if (!foundAllowed) {
+          return jsonResponse_({ ok: false, error: '指定されたファイルはバックアップフォルダ内に見つかりません。' });
+        }
         targetFile = DriveApp.getFileById(targetFileId);
         if (targetFile && targetFile.isTrashed()) {
           targetFile = null;
         }
       } else {
         targetFile = findFileByExactName_(loadFolder, LATEST_BACKUP_FILENAME);
-        if (!targetFile) {
-          var fallbackFiles = listBackupFilesInFolder_(loadFolder);
-          if (fallbackFiles.length > 0) {
-            targetFile = DriveApp.getFileById(fallbackFiles[0].fileId);
-          }
+        if (!targetFile && allowedFiles.length > 0) {
+          targetFile = DriveApp.getFileById(allowedFiles[0].fileId);
         }
       }
       if (!targetFile) {
@@ -155,6 +164,33 @@ function doPost(e) {
         folderName: loadFolder.getName(),
         folderUrl: loadFolder.getUrl(),
         payload: parsedPayload
+      });
+    }
+
+    if (action === 'saveFullAppBackup') {
+      locked = lock.tryLock(15000);
+      if (!locked) {
+        return jsonResponse_({ ok: false, error: '別のバックアップ処理が実行中です。数秒後にお試しください。' });
+      }
+      var fullP = body.payload;
+      if (!fullP || typeof fullP !== 'object') {
+        return jsonResponse_({ ok: false, error: '全体バックアップJSONが空です。' });
+      }
+      var fullNow = new Date();
+      var fullJst = Utilities.formatDate(fullNow, 'Asia/Tokyo', 'yyyy-MM-dd');
+      var fullFolderSpec = parseFolderTarget_(String(body.fullAppFolderTarget || DEFAULT_FOLDER_ID_FULL_APP), reqOwner);
+      var fullFolder = resolveBackupFolder_(fullFolderSpec.folderName, fullFolderSpec.folderId || DEFAULT_FOLDER_ID_FULL_APP);
+      var fullJson = JSON.stringify(fullP, null, 2);
+      var latestFullName = 'ashiato_full_latest_' + reqOwner + '.json';
+      var dailyFullName = (body.filename && /^ashiato_backup_[a-z]+_\d{4}-\d{2}-\d{2}\.json$/.test(body.filename))
+        ? body.filename
+        : ('ashiato_backup_' + reqOwner + '_' + fullJst + '.json');
+      upsertJsonFile_(fullFolder, latestFullName, fullJson);
+      upsertJsonFile_(fullFolder, dailyFullName, fullJson);
+      return jsonResponse_({
+        ok: true,
+        savedAt: fullNow.toISOString(),
+        fullBackup: { folderName: fullFolder.getName(), folderId: fullFolder.getId(), folderUrl: fullFolder.getUrl(), latestName: latestFullName, dailyName: dailyFullName }
       });
     }
 
@@ -230,10 +266,25 @@ function doPost(e) {
         }
       }
 
+      var fullBackupInfo = null;
+      if (body.fullAppPayload && typeof body.fullAppPayload === 'object') {
+        try {
+          var fSpec = parseFolderTarget_(String(body.fullAppFolderTarget || DEFAULT_FOLDER_ID_FULL_APP), reqOwner);
+          var fDir = resolveBackupFolder_(fSpec.folderName, fSpec.folderId || DEFAULT_FOLDER_ID_FULL_APP);
+          var fStr = JSON.stringify(body.fullAppPayload, null, 2);
+          upsertJsonFile_(fDir, 'ashiato_full_latest_' + reqOwner + '.json', fStr);
+          upsertJsonFile_(fDir, 'ashiato_backup_' + reqOwner + '_' + jstDateStr + '.json', fStr);
+          fullBackupInfo = { folderName: fDir.getName(), folderId: fDir.getId(), folderUrl: fDir.getUrl() };
+        } catch (fErr) {
+          var fm = '全体JSON保存スキップ: ' + String(fErr && fErr.message ? fErr.message : fErr);
+          exportWarning = exportWarning ? (exportWarning + ' / ' + fm) : fm;
+        }
+      }
+
       var afterList = listBackupFilesInFolder_(saveFolder);
       return jsonResponse_({
         ok: true,
-        version: 'v8.3.2',
+        version: 'v8.4.4',
         savedAt: savedAtIso,
         snapshotDate: jstDateStr,
         txCount: incomingTxCount,
@@ -241,6 +292,7 @@ function doPost(e) {
         updatedMonths: updatedMonths,
         reportUpdated: reportUpdated,
         exportWarning: exportWarning || null,
+        fullBackup: fullBackupInfo,
         folderName: saveFolder.getName(),
         folderId: saveFolder.getId(),
         folderUrl: saveFolder.getUrl(),
@@ -271,7 +323,9 @@ function syncMonthlySpreadsheets_(rootFolder, payload, jstDateStr) {
   var kSettings = payload.kakeiboSettings || {};
   var txs = Array.isArray(kStore.transactions) ? kStore.transactions : [];
   var accounts = Array.isArray(kStore.accounts) ? kStore.accounts : [];
-  var fixedCosts = Array.isArray(kStore.fixedCosts) ? kStore.fixedCosts : [];
+  var fixedCosts = Array.isArray(kStore.recurringRules)
+    ? kStore.recurringRules.filter(function (r) { return r && r.isActive !== false; })
+    : (Array.isArray(kStore.fixedCosts) ? kStore.fixedCosts : []);
   var accMap = buildAccountMap_(accounts);
 
   // 月（YYYYMM）ごとに明細をグルーピング
@@ -428,7 +482,7 @@ function writeMonthlySpreadsheetContent_(ss, ymKey, txList, accMap, accounts, fi
         totalIncome += amt;
       } else {
         totalExpense += amt;
-        if (t.isFixed || t.source === 'fixed') {
+        if (t.source === 'recurring' || t.recurringRuleId || t.isFixed || t.source === 'fixed') {
           fixedExpense += amt;
         } else {
           variableExpense += amt;
@@ -490,9 +544,9 @@ function writeMonthlySpreadsheetContent_(ss, ymKey, txList, accMap, accounts, fi
       var fItem = fixedCosts[fc];
       if (!fItem) continue;
       summaryRows.push([
-        String(fItem.name || fItem.category || '固定費'),
+        String(fItem.name || fItem.title || fItem.category || '固定費'),
         Number(fItem.amount) || 0,
-        '毎月' + (fItem.day || 1) + '日 / ' + (accMap[fItem.accountId] || '')
+        '毎月' + (fItem.dayOfMonth || fItem.day || 1) + '日 / ' + (accMap[fItem.fromAccountId || fItem.accountId] || '')
       ]);
     }
   }
@@ -548,7 +602,9 @@ function updateGeminiFinanceReportDoc_(rootFolder, payload, jstDateStr) {
   var kSettings = payload.kakeiboSettings || {};
   var txs = Array.isArray(kStore.transactions) ? kStore.transactions : [];
   var accounts = Array.isArray(kStore.accounts) ? kStore.accounts : [];
-  var fixedCosts = Array.isArray(kStore.fixedCosts) ? kStore.fixedCosts : [];
+  var fixedCosts = Array.isArray(kStore.recurringRules)
+    ? kStore.recurringRules.filter(function (r) { return r && r.isActive !== false; })
+    : (Array.isArray(kStore.fixedCosts) ? kStore.fixedCosts : []);
   var accMap = buildAccountMap_(accounts);
 
   var ownerName = payload.owner === 'saya' ? 'さや' : 'ゆうと';
@@ -580,7 +636,7 @@ function updateGeminiFinanceReportDoc_(rootFolder, payload, jstDateStr) {
         monthStats[ym].income += amt;
       } else {
         monthStats[ym].expense += amt;
-        if (t.isFixed || t.source === 'fixed') {
+        if (t.source === 'recurring' || t.recurringRuleId || t.isFixed || t.source === 'fixed') {
           monthStats[ym].fixed += amt;
         } else {
           monthStats[ym].variable += amt;
@@ -677,7 +733,7 @@ function updateGeminiFinanceReportDoc_(rootFolder, payload, jstDateStr) {
     for (var fi = 0; fi < fixedCosts.length; fi++) {
       var fc = fixedCosts[fi];
       if (!fc) continue;
-      lines.push('- ' + (fc.name || fc.category || '固定費') + ': ' + formatYen_(Number(fc.amount) || 0) + '（毎月' + (fc.day || 1) + '日 / ' + (accMap[fc.accountId] || '') + '）');
+      lines.push('- ' + (fc.name || fc.title || fc.category || '固定費') + ': ' + formatYen_(Number(fc.amount) || 0) + '（毎月' + (fc.dayOfMonth || fc.day || 1) + '日 / ' + (accMap[fc.fromAccountId || fc.accountId] || '') + '）');
     }
     lines.push('');
   }
@@ -753,10 +809,11 @@ function getOrCreateSubfolder_(parentFolder, name) {
 /**
  * フォルダ名・フォルダID・GoogleドライブURLのどれを入力しても自動判別
  */
-function parseFolderTarget_(raw) {
+function parseFolderTarget_(raw, owner) {
   var s = String(raw || '').trim();
-  if (!s) {
-    return { folderName: DEFAULT_BACKUP_FOLDER_NAME, folderId: '' };
+  var fallbackId = String(owner || '').toLowerCase() === 'saya' ? DEFAULT_FOLDER_ID_SAYA : DEFAULT_FOLDER_ID_YUTO;
+  if (!s || s === DEFAULT_BACKUP_FOLDER_NAME) {
+    return { folderName: DEFAULT_BACKUP_FOLDER_NAME, folderId: fallbackId };
   }
   var urlMatch = s.match(/\/folders\/([a-zA-Z0-9_-]{15,})/);
   if (urlMatch && urlMatch[1]) {

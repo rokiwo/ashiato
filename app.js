@@ -74,16 +74,55 @@
     return 'ashiato_personal_drive_backup_' + (owner === 'saya' ? 'saya' : 'yuto') + '_v1';
   }
 
-  function defaultPersonalDriveConfig() {
+  const DEFAULT_DRIVE_FOLDER_YUTO = '1l1kov-KzHVYi4r7evDNh0a69HmktgWx3'; // 01_ゆうと用
+  const DEFAULT_DRIVE_FOLDER_SAYA = '1a-_MO0lcIpRZAF1TBmKK7N8PtR78xkfN'; // 02_さや用
+  const DEFAULT_DRIVE_FOLDER_FULL_APP = '1UlyQ_Oi1fjs6-FzZ4Tfwh9i0JtkJnETY'; // 03_アプリ全体のデータ保存
+
+  function defaultDriveFolderForOwner(owner) {
+    return owner === 'saya' ? DEFAULT_DRIVE_FOLDER_SAYA : DEFAULT_DRIVE_FOLDER_YUTO;
+  }
+
+  function defaultDriveFolderLabelForOwner(owner) {
+    return owner === 'saya' ? '02_さや用' : '01_ゆうと用';
+  }
+
+  function normalizeFolderTargetForOwner(raw, owner) {
+    const s = String(raw || '').trim();
+    if (!s || s === 'あしあと_個人バックアップ') {
+      return defaultDriveFolderForOwner(owner);
+    }
+    return s;
+  }
+
+  function resolveEffectivePersonalDriveGas(cfg) {
+    const customUrl = String((cfg && cfg.gasUrl) || '').trim();
+    if (customUrl.startsWith('http')) {
+      const hubUrl = String(loadHubConfig().gasUrl || DEFAULT_PROD_GAS_URL || '').trim();
+      return {
+        url: customUrl,
+        usingMainGas: customUrl === hubUrl || customUrl === DEFAULT_PROD_GAS_URL
+      };
+    }
+    const mainUrl = String(loadHubConfig().gasUrl || DEFAULT_PROD_GAS_URL || '').trim();
+    return {
+      url: mainUrl,
+      usingMainGas: true
+    };
+  }
+
+  function defaultPersonalDriveConfig(owner) {
+    const who = owner === 'saya' ? 'saya' : 'yuto';
     return {
       gasUrl: '',
-      folderTarget: 'あしあと_個人バックアップ',
+      folderTarget: defaultDriveFolderForOwner(who),
       autoEnabled: true,
       lastBackupAt: '',
       lastTxCount: 0,
       lastAccountCount: 0,
-      lastFolderName: '',
+      lastFolderName: defaultDriveFolderLabelForOwner(who),
       lastFolderUrl: '',
+      lastFullBackupFolderName: '03_アプリ全体のデータ保存',
+      lastExportWarning: '',
       lastError: ''
     };
   }
@@ -96,19 +135,23 @@
   function loadPersonalDriveConfig(owner) {
     const who = (owner || getActiveOwnerKey()) === 'saya' ? 'saya' : 'yuto';
     if (personalDriveCfgCache[who]) {
-      return Object.assign(defaultPersonalDriveConfig(), personalDriveCfgCache[who]);
+      const cached = Object.assign(defaultPersonalDriveConfig(who), personalDriveCfgCache[who]);
+      cached.folderTarget = normalizeFolderTargetForOwner(cached.folderTarget, who);
+      return cached;
     }
     try {
       const raw = localStorage.getItem(personalDriveCfgKeyForOwner(who));
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
-          personalDriveCfgCache[who] = Object.assign(defaultPersonalDriveConfig(), parsed);
-          return Object.assign(defaultPersonalDriveConfig(), personalDriveCfgCache[who]);
+          const merged = Object.assign(defaultPersonalDriveConfig(who), parsed);
+          merged.folderTarget = normalizeFolderTargetForOwner(merged.folderTarget, who);
+          personalDriveCfgCache[who] = merged;
+          return Object.assign({}, merged);
         }
       }
     } catch (ignore) {}
-    return defaultPersonalDriveConfig();
+    return defaultPersonalDriveConfig(who);
   }
 
   async function hydratePersonalDriveConfigFromIdb(owner) {
@@ -118,12 +161,12 @@
       const fromIdb = await readIdbKey('HubLocalDB', 'kv', personalDriveCfgKeyForOwner(who));
       if (fromIdb && typeof fromIdb === 'object') {
         const merged = Object.assign(
-          defaultPersonalDriveConfig(),
+          defaultPersonalDriveConfig(who),
           fromIdb,
           cur.gasUrl ? cur : {},
           {
             gasUrl: cur.gasUrl || fromIdb.gasUrl || '',
-            folderTarget: cur.folderTarget || fromIdb.folderTarget || 'あしあと_個人バックアップ',
+            folderTarget: normalizeFolderTargetForOwner(cur.folderTarget || fromIdb.folderTarget, who),
             lastBackupAt:
               (Date.parse(cur.lastBackupAt || '') || 0) >= (Date.parse(fromIdb.lastBackupAt || '') || 0)
                 ? (cur.lastBackupAt || fromIdb.lastBackupAt || '')
@@ -140,7 +183,8 @@
 
   function savePersonalDriveConfig(owner, cfg) {
     const who = (owner || getActiveOwnerKey()) === 'saya' ? 'saya' : 'yuto';
-    const next = Object.assign(defaultPersonalDriveConfig(), loadPersonalDriveConfig(who), cfg || {});
+    const next = Object.assign(defaultPersonalDriveConfig(who), loadPersonalDriveConfig(who), cfg || {});
+    next.folderTarget = normalizeFolderTargetForOwner(next.folderTarget, who);
     personalDriveCfgCache[who] = next;
     safeSetLs(personalDriveCfgKeyForOwner(who), JSON.stringify(next));
     void writeIdbKey('HubLocalDB', 'kv', personalDriveCfgKeyForOwner(who), next);
@@ -200,15 +244,19 @@
   function renderPersonalDriveStatusUi(owner) {
     const who = (owner || getActiveOwnerKey()) === 'saya' ? 'saya' : 'yuto';
     const whoLabel = who === 'saya' ? 'さや' : 'ゆうと';
+    const folderDefaultLabel = defaultDriveFolderLabelForOwner(who);
     const cfg = loadPersonalDriveConfig(who);
+    const effGas = resolveEffectivePersonalDriveGas(cfg);
     const noteEl = document.getElementById('hubPersonalDriveOwnerNote');
     if (noteEl) {
-      noteEl.textContent = `🔒 ${whoLabel}専用：家計簿と個人設定（テーマ・予算・起動時設定・端末設定・連携URL）を自分のGoogleドライブへ裏で自動保存します（相手からは見えません）。`;
+      noteEl.textContent = `☁️ ${whoLabel}用フォルダ（${folderDefaultLabel}）へ家計簿・月別スプシ・Geminiレポートを自動保存し、同時に「03_アプリ全体のデータ保存」へ全体JSONもバックアップします。`;
     }
     const badgeEl = document.getElementById('hubPersonalDriveBadge');
     if (badgeEl) {
-      if (cfg.gasUrl && cfg.gasUrl.startsWith('http')) {
-        badgeEl.textContent = cfg.autoEnabled !== false ? '✓ 自動保存ON' : '✓ 設定済(手動)';
+      if (effGas.url && effGas.url.startsWith('http')) {
+        badgeEl.textContent = cfg.autoEnabled !== false
+          ? (effGas.usingMainGas ? '✓ 自動連携ON（設定済）' : '✓ 自動保存ON')
+          : '✓ 設定済(手動)';
         badgeEl.style.color = '#047857';
       } else {
         badgeEl.textContent = '未設定';
@@ -217,9 +265,9 @@
     }
     const statusEl = document.getElementById('hubPersonalDriveStatus');
     if (!statusEl) return;
-    if (!cfg.gasUrl || !cfg.gasUrl.startsWith('http')) {
+    if (!effGas.url || !effGas.url.startsWith('http')) {
       statusEl.style.color = '#475569';
-      statusEl.textContent = '未設定：上のGASを自分のGoogleアカウントでデプロイし、URLを貼って保存すると自動バックアップが始まります。';
+      statusEl.textContent = '未設定：連携GAS URLを設定すると自動バックアップが始まります。';
       return;
     }
     if (cfg.lastError) {
@@ -228,12 +276,13 @@
       return;
     }
     if (cfg.lastBackupAt) {
-      const folderDisp = cfg.lastFolderName || cfg.folderTarget || 'あしあと_個人バックアップ';
-      statusEl.style.color = '#047857';
-      statusEl.textContent = `✅ 最終自動バックアップ：${formatShortJstDateTime(cfg.lastBackupAt)}（明細${cfg.lastTxCount || 0}件 / 保存先：${folderDisp}）`;
+      const folderDisp = cfg.lastFolderName || folderDefaultLabel;
+      const warnSuffix = cfg.lastExportWarning ? ` / ⚠️ ${cfg.lastExportWarning}` : '';
+      statusEl.style.color = cfg.lastExportWarning ? '#B45309' : '#047857';
+      statusEl.textContent = `✅ 最終自動バックアップ：${formatShortJstDateTime(cfg.lastBackupAt)}（明細${cfg.lastTxCount || 0}件 / ${folderDisp} ＋ 03_アプリ全体のデータ保存${warnSuffix}）`;
     } else {
       statusEl.style.color = '#0369A1';
-      statusEl.textContent = '✓ URL設定済み：「💾 保存＆接続テスト」または「☁️ 今すぐ保存」で初回バックアップを作成します。';
+      statusEl.textContent = `✓ 自動連携済み（保存先：${folderDefaultLabel} ＋ 03_アプリ全体のデータ保存）：「☁️ 今すぐ保存」ですぐに初回バックアップ＆レポートを作成できます。`;
     }
   }
 
@@ -244,13 +293,44 @@
     const folderInp = document.getElementById('hubPersonalDriveFolderInput');
     const autoChk = document.getElementById('hubPersonalDriveAutoToggle');
     if (urlInp) urlInp.value = cfg.gasUrl || '';
-    if (folderInp) folderInp.value = cfg.folderTarget || 'あしあと_個人バックアップ';
+    if (folderInp) folderInp.value = normalizeFolderTargetForOwner(cfg.folderTarget, who);
     if (autoChk) autoChk.checked = cfg.autoEnabled !== false;
     const sel = document.getElementById('hubPersonalDriveSnapshotSelect');
     if (sel) {
       sel.innerHTML = '<option value="">最新バックアップ（自動選択）</option>';
     }
     renderPersonalDriveStatusUi(who);
+  }
+
+  async function buildFullAppBackupPayload(owner, includePhotos = false) {
+    const cur = loadHubConfig();
+    const who = (owner || getActiveOwnerKey()) === 'saya' ? 'saya' : 'yuto';
+    const kStore = await readLatestKakeiStoreForOwner(who);
+    const kSettings = loadKakeiSettingsObj(who);
+    const pStore = await loadPaircalStore(false);
+    const paircalMetaLs = {};
+    [
+      'futarical_active_partner_v1',
+      'futarical_shared_keyword_v1',
+      'futarical_custom_keyword_def_v1'
+    ].forEach((k) => {
+      const v = localStorage.getItem(k);
+      if (v !== null) paircalMetaLs[k] = v;
+    });
+    const splashMedia = includePhotos ? await loadEffectiveSplashMedia(who) : null;
+    return {
+      format: 'ashiato_full_backup_v1',
+      appName: 'あしあと',
+      version: 'v8.4.4',
+      exportedAt: new Date().toISOString(),
+      owner: who,
+      hubConfig: cur,
+      kakeiboStore: kStore || null,
+      kakeiboSettings: kSettings || {},
+      paircalStore: pStore || null,
+      paircalMetaLs,
+      splashMedia
+    };
   }
 
   async function buildPersonalDriveBackupPayload(owner) {
@@ -263,7 +343,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.3',
+      version: 'v8.4.4',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -331,10 +411,25 @@
     return { restoredParts, txCount };
   }
 
-  async function postPersonalDriveGas(gasUrl, bodyObj, timeoutMs = 20000) {
-    const cleanUrl = String(gasUrl || '').trim();
+  async function postPersonalDriveGas(gasUrlOrEmpty, bodyObj, timeoutMs = 45000) {
+    const eff = resolveEffectivePersonalDriveGas({ gasUrl: gasUrlOrEmpty });
+    const cleanUrl = eff.url;
     if (!cleanUrl.startsWith('http')) {
-      throw new Error('個人バックアップGAS URLが未設定です');
+      throw new Error('バックアップGAS URLが未設定です');
+    }
+    const reqBody = Object.assign({}, bodyObj || {});
+    if (eff.usingMainGas) {
+      const actionMap = {
+        ping: 'personalDrivePing',
+        listBackups: 'personalDriveListBackups',
+        loadBackup: 'personalDriveLoadBackup',
+        saveBackup: 'personalDriveSaveBackup',
+        saveFullAppBackup: 'saveFullAppBackupJson'
+      };
+      if (actionMap[reqBody.action]) {
+        reqBody.action = actionMap[reqBody.action];
+      }
+      reqBody.passcode = loadHubConfig().passcode || DEFAULT_PROD_PASS;
     }
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const tid = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
@@ -343,15 +438,16 @@
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         signal: ctrl ? ctrl.signal : undefined,
-        body: JSON.stringify(bodyObj || {})
+        body: JSON.stringify(reqBody)
       });
       const txt = await res.text();
       if (txt.trim().startsWith('<!DOCTYPE') || txt.includes('accounts.google.com')) {
         throw new Error('GASのアクセス権限を「全員」にしてデプロイしてください');
       }
       const data = JSON.parse(txt);
-      if (!data || !data.ok) {
-        throw new Error((data && data.error) || `通信エラー (${res.status})`);
+      const isOk = Boolean(data && (data.ok === true || data.status === 'ok'));
+      if (!isOk) {
+        throw new Error((data && (data.error || data.message)) || `通信エラー (${res.status})`);
       }
       return data;
     } finally {
@@ -362,7 +458,8 @@
   async function runPersonalDriveBackupNow(owner, opts = {}) {
     const who = (owner || getActiveOwnerKey()) === 'saya' ? 'saya' : 'yuto';
     const cfg = await hydratePersonalDriveConfigFromIdb(who);
-    if (!cfg.gasUrl || !cfg.gasUrl.startsWith('http')) {
+    const eff = resolveEffectivePersonalDriveGas(cfg);
+    if (!eff.url || !eff.url.startsWith('http')) {
       return { ok: false, skipped: true, reason: 'not_configured' };
     }
     if (personalDriveBackupInFlight) {
@@ -372,6 +469,7 @@
     personalDriveBackupInFlight = true;
     try {
       const payload = await buildPersonalDriveBackupPayload(who);
+      const fullAppPayload = await buildFullAppBackupPayload(who, false);
       const txCount = (payload.kakeiboStore && Array.isArray(payload.kakeiboStore.transactions))
         ? payload.kakeiboStore.transactions.length
         : 0;
@@ -379,16 +477,21 @@
       if (!opts.force && txCount === 0 && (cfg.lastTxCount || 0) > 0) {
         return { ok: false, skipped: true, reason: 'empty_guard' };
       }
+      const folderTarget = normalizeFolderTargetForOwner(cfg.folderTarget, who);
       const data = await postPersonalDriveGas(cfg.gasUrl, {
         action: 'saveBackup',
-        folderTarget: cfg.folderTarget || 'あしあと_個人バックアップ',
+        owner: who,
+        folderTarget,
+        fullAppFolderTarget: DEFAULT_DRIVE_FOLDER_FULL_APP,
         forceOverwrite: Boolean(opts.forceOverwrite),
-        payload
+        payload,
+        fullAppPayload
       });
       if (data.skippedEmptyOverwrite) {
         savePersonalDriveConfig(who, {
           lastFolderName: data.folderName || cfg.lastFolderName,
           lastFolderUrl: data.folderUrl || cfg.lastFolderUrl,
+          lastExportWarning: '',
           lastError: ''
         });
         renderPersonalDriveStatusUi(who);
@@ -398,14 +501,15 @@
         lastBackupAt: data.savedAt || new Date().toISOString(),
         lastTxCount: typeof data.txCount === 'number' ? data.txCount : txCount,
         lastAccountCount: typeof data.accountCount === 'number' ? data.accountCount : 0,
-        lastFolderName: data.folderName || cfg.folderTarget || 'あしあと_個人バックアップ',
+        lastFolderName: data.folderName || defaultDriveFolderLabelForOwner(who),
         lastFolderUrl: data.folderUrl || cfg.lastFolderUrl || '',
+        lastExportWarning: data.exportWarning || '',
         lastError: ''
       });
       renderPersonalDriveStatusUi(who);
       return { ok: true, data };
     } catch (err) {
-      const msg = (err && err.name === 'AbortError') ? 'タイムアウトしました（20秒）' : (err && err.message ? err.message : String(err));
+      const msg = (err && err.name === 'AbortError') ? 'タイムアウトしました（45秒）' : (err && err.message ? err.message : String(err));
       savePersonalDriveConfig(who, { lastError: msg });
       renderPersonalDriveStatusUi(who);
       return { ok: false, error: msg };
@@ -423,7 +527,8 @@
   function schedulePersonalDriveBackup(delayMs = 4000) {
     const who = getActiveOwnerKey();
     const cfg = loadPersonalDriveConfig(who);
-    if (!cfg.gasUrl || !cfg.gasUrl.startsWith('http') || cfg.autoEnabled === false) return;
+    const eff = resolveEffectivePersonalDriveGas(cfg);
+    if (!eff.url || !eff.url.startsWith('http') || cfg.autoEnabled === false) return;
     clearTimeout(personalDriveAutoTimer);
     personalDriveAutoTimer = setTimeout(() => {
       void runPersonalDriveBackupNow(who, { silent: true });
@@ -433,16 +538,19 @@
   async function maybeAutoRecoverOrPeriodicBackup(owner) {
     const who = (owner || getActiveOwnerKey()) === 'saya' ? 'saya' : 'yuto';
     const cfg = await hydratePersonalDriveConfigFromIdb(who);
-    if (!cfg.gasUrl || !cfg.gasUrl.startsWith('http')) return;
+    const eff = resolveEffectivePersonalDriveGas(cfg);
+    if (!eff.url || !eff.url.startsWith('http')) return;
     try {
       const localK = await readLatestKakeiStoreForOwner(who);
       const localTxCount = (localK && Array.isArray(localK.transactions)) ? localK.transactions.length : 0;
+      const folderTarget = normalizeFolderTargetForOwner(cfg.folderTarget, who);
       // 万一スマホ側のローカル家計簿が空になっていた場合のみ、個人ドライブから自動復旧！
       if (localTxCount === 0) {
         const res = await postPersonalDriveGas(cfg.gasUrl, {
           action: 'loadBackup',
-          folderTarget: cfg.folderTarget || 'あしあと_個人バックアップ'
-        }, 18000);
+          owner: who,
+          folderTarget
+        }, 25000);
         if (res && res.found && res.payload) {
           const remoteTx = (res.payload.kakeiboStore && Array.isArray(res.payload.kakeiboStore.transactions))
             ? res.payload.kakeiboStore.transactions.length
@@ -451,7 +559,7 @@
             await applyPersonalDriveBackupPayload(res.payload, who);
             reloadFrame('kakeibo');
             refreshBudgetCard();
-            showToast(`☁️ 個人Googleドライブから家計簿（明細${remoteTx}件）と設定を自動復元しました`);
+            showToast(`☁️ Googleドライブ（${res.folderName || defaultDriveFolderLabelForOwner(who)}）から家計簿（明細${remoteTx}件）と設定を自動復元しました`);
             return;
           }
         }
@@ -4069,23 +4177,20 @@
         const folderVal = String(document.getElementById('hubPersonalDriveFolderInput')?.value || '').trim() || 'あしあと_個人バックアップ';
         const autoVal = Boolean(document.getElementById('hubPersonalDriveAutoToggle')?.checked);
         const statusEl = document.getElementById('hubPersonalDriveStatus');
+        const effectiveFolder = normalizeFolderTargetForOwner(folderVal, who);
 
         savePersonalDriveConfig(who, {
           gasUrl: urlVal,
-          folderTarget: folderVal,
+          folderTarget: effectiveFolder,
           autoEnabled: autoVal,
           lastError: ''
         });
         renderPersonalDriveStatusUi(who);
 
-        if (!urlVal) {
-          showToast('☁️ 個人ドライブバックアップURLをクリアしました');
-          return;
-        }
-        if (!urlVal.startsWith('http')) {
+        if (urlVal && !urlVal.startsWith('http')) {
           if (statusEl) {
             statusEl.style.color = '#DC2626';
-            statusEl.textContent = '⚠️ https://script.google.com/macros/s/.../exec 形式のURLを入力してください';
+            statusEl.textContent = '⚠️ https://script.google.com/macros/s/.../exec 形式のURLを入力してください（空欄で標準の統合GASを使用）';
           }
           return;
         }
@@ -4098,23 +4203,24 @@
         try {
           const pingRes = await postPersonalDriveGas(urlVal, {
             action: 'ping',
-            folderTarget: folderVal
+            owner: who,
+            folderTarget: effectiveFolder
           });
           populatePersonalDriveSnapshotSelect(pingRes.files || []);
           savePersonalDriveConfig(who, {
-            lastFolderName: pingRes.folderName || folderVal,
+            lastFolderName: pingRes.folderName || defaultDriveFolderLabelForOwner(who),
             lastFolderUrl: pingRes.folderUrl || '',
             lastError: ''
           });
           const localK = await readLatestKakeiStoreForOwner(who);
           const localTx = (localK && Array.isArray(localK.transactions)) ? localK.transactions.length : 0;
           if (localTx > 0) {
-            if (statusEl) statusEl.textContent = '⏳ 接続OK！初回バックアップを保存中...';
+            if (statusEl) statusEl.textContent = '⏳ 接続OK！初回バックアップ＆レポートを保存中...';
             const bk = await runPersonalDriveBackupNow(who, { force: true });
             if (bk && bk.ok) {
-              const listRes = await postPersonalDriveGas(urlVal, { action: 'listBackups', folderTarget: folderVal }).catch(() => null);
+              const listRes = await postPersonalDriveGas(urlVal, { action: 'listBackups', owner: who, folderTarget: effectiveFolder }).catch(() => null);
               if (listRes && listRes.files) populatePersonalDriveSnapshotSelect(listRes.files);
-              showToast(`☁️ 接続OK＆初回バックアップ完了（${pingRes.folderName}）`);
+              showToast(`☁️ 接続OK＆保存完了（${pingRes.folderName} ＋ 03_アプリ全体のデータ保存）`);
             } else {
               showToast('⚠️ 接続はできましたが保存に失敗しました');
             }
@@ -4124,7 +4230,7 @@
               statusEl.style.color = '#047857';
               statusEl.textContent = `✅ 接続OK！（フォルダ：${pingRes.folderName} / 履歴 ${(pingRes.files || []).length}件）`;
             }
-            showToast(`✅ 個人ドライブ接続OK（${pingRes.folderName}）`);
+            showToast(`✅ ドライブ接続OK（${pingRes.folderName}）`);
           }
         } catch (err) {
           const msg = (err && err.name === 'AbortError') ? 'タイムアウトしました' : (err && err.message ? err.message : String(err));
@@ -4142,12 +4248,8 @@
       runPersonalDriveBackupBtn.addEventListener('click', async () => {
         const who = document.getElementById('hubOwnerSelect').value === 'saya' ? 'saya' : 'yuto';
         const urlVal = String(document.getElementById('hubPersonalDriveGasInput')?.value || '').trim();
-        const folderVal = String(document.getElementById('hubPersonalDriveFolderInput')?.value || '').trim() || 'あしあと_個人バックアップ';
+        const folderVal = normalizeFolderTargetForOwner(document.getElementById('hubPersonalDriveFolderInput')?.value, who);
         const autoVal = Boolean(document.getElementById('hubPersonalDriveAutoToggle')?.checked);
-        if (!urlVal.startsWith('http')) {
-          showToast('⚠️ 先に個人バックアップGAS URLを貼り付けてください');
-          return;
-        }
         savePersonalDriveConfig(who, { gasUrl: urlVal, folderTarget: folderVal, autoEnabled: autoVal });
         runPersonalDriveBackupBtn.disabled = true;
         const origTxt = runPersonalDriveBackupBtn.textContent;
@@ -4158,8 +4260,8 @@
             if (res.skippedEmptyOverwrite) {
               showToast('⚠️ 既存バックアップ保護のため、0件での上書きをスキップしました');
             } else {
-              showToast(`☁️ 個人Googleドライブへ保存完了（明細${res.data.txCount || 0}件）`);
-              const listRes = await postPersonalDriveGas(urlVal, { action: 'listBackups', folderTarget: folderVal }).catch(() => null);
+              showToast(`☁️ ドライブへ保存完了（${res.data.folderName || defaultDriveFolderLabelForOwner(who)} ＋ 03_アプリ全体のデータ保存 / 明細${res.data.txCount || 0}件）`);
+              const listRes = await postPersonalDriveGas(urlVal, { action: 'listBackups', owner: who, folderTarget: folderVal }).catch(() => null);
               if (listRes && listRes.files) populatePersonalDriveSnapshotSelect(listRes.files);
             }
           } else {
@@ -4177,16 +4279,12 @@
       refreshPersonalDriveListBtn.addEventListener('click', async () => {
         const who = document.getElementById('hubOwnerSelect').value === 'saya' ? 'saya' : 'yuto';
         const urlVal = String(document.getElementById('hubPersonalDriveGasInput')?.value || '').trim();
-        const folderVal = String(document.getElementById('hubPersonalDriveFolderInput')?.value || '').trim() || 'あしあと_個人バックアップ';
-        if (!urlVal.startsWith('http')) {
-          showToast('⚠️ 先に個人バックアップGAS URLを貼り付けてください');
-          return;
-        }
+        const folderVal = normalizeFolderTargetForOwner(document.getElementById('hubPersonalDriveFolderInput')?.value, who);
         refreshPersonalDriveListBtn.disabled = true;
         try {
-          const res = await postPersonalDriveGas(urlVal, { action: 'listBackups', folderTarget: folderVal });
+          const res = await postPersonalDriveGas(urlVal, { action: 'listBackups', owner: who, folderTarget: folderVal });
           populatePersonalDriveSnapshotSelect(res.files || []);
-          savePersonalDriveConfig(who, { lastFolderName: res.folderName || folderVal, lastError: '' });
+          savePersonalDriveConfig(who, { lastFolderName: res.folderName || defaultDriveFolderLabelForOwner(who), lastError: '' });
           renderPersonalDriveStatusUi(who);
           showToast(`🔄 バックアップ履歴を ${(res.files || []).length}件 取得しました`);
         } catch (err) {
@@ -4203,14 +4301,10 @@
         const who = document.getElementById('hubOwnerSelect').value === 'saya' ? 'saya' : 'yuto';
         const whoLabel = who === 'saya' ? 'さや' : 'ゆうと';
         const urlVal = String(document.getElementById('hubPersonalDriveGasInput')?.value || '').trim();
-        const folderVal = String(document.getElementById('hubPersonalDriveFolderInput')?.value || '').trim() || 'あしあと_個人バックアップ';
+        const folderVal = normalizeFolderTargetForOwner(document.getElementById('hubPersonalDriveFolderInput')?.value, who);
         const fileId = String(document.getElementById('hubPersonalDriveSnapshotSelect')?.value || '').trim();
-        if (!urlVal.startsWith('http')) {
-          showToast('⚠️ 先に個人バックアップGAS URLを貼り付けてください');
-          return;
-        }
         const ok = await showHubConfirm(
-          `個人Googleドライブのバックアップから「${whoLabel}」の家計簿と個人設定をこのスマホへ復元しますか？`,
+          `Googleドライブ（${defaultDriveFolderLabelForOwner(who)}）のバックアップから「${whoLabel}」の家計簿と個人設定をこのスマホへ復元しますか？`,
           '復元する'
         );
         if (!ok) return;
@@ -4220,6 +4314,7 @@
         try {
           const res = await postPersonalDriveGas(urlVal, {
             action: 'loadBackup',
+            owner: who,
             folderTarget: folderVal,
             fileId: fileId || ''
           });
@@ -4328,44 +4423,41 @@
       exportFullBtn.addEventListener('click', async () => {
         exportFullBtn.disabled = true;
         const origLabel = exportFullBtn.textContent;
-        exportFullBtn.textContent = '⏳ バックアップ作成中...';
+        exportFullBtn.textContent = '⏳ 端末＋ドライブへ保存中...';
         try {
-          const cur = loadHubConfig();
           const who = getActiveOwnerKey();
           const includePhotos = Boolean(document.getElementById('hubBackupIncludePhotosChk')?.checked);
-
-          let kStore = await readLatestKakeiStoreForOwner(who);
-          const kSettings = loadKakeiSettingsObj(who);
-          const pStore = await loadPaircalStore(true);
-          const paircalMetaLs = {};
-          [
-            'futarical_active_partner_v1',
-            'futarical_shared_keyword_v1',
-            'futarical_custom_keyword_def_v1'
-          ].forEach((k) => {
-            const v = localStorage.getItem(k);
-            if (v !== null) paircalMetaLs[k] = v;
-          });
-          const splashMedia = includePhotos ? await loadEffectiveSplashMedia(who) : null;
-
-          const payload = {
-            format: 'ashiato_full_backup_v1',
-            appName: 'あしあと',
-            version: 'v8.4.3',
-            exportedAt: new Date().toISOString(),
-            owner: who,
-            hubConfig: cur,
-            kakeiboStore: kStore || null,
-            kakeiboSettings: kSettings || {},
-            paircalStore: pStore || null,
-            paircalMetaLs,
-            splashMedia
-          };
-
+          const payload = await buildFullAppBackupPayload(who, includePhotos);
           const jsonText = JSON.stringify(payload, null, 2);
           const filename = `ashiato_backup_${who}_${todayYmd()}.json`;
           downloadTextFile(filename, jsonText, 'application/json;charset=utf-8');
-          showToast(`📤 バックアップ保存完了（${filename}）`);
+
+          // 同時に Googleドライブ「03_アプリ全体のデータ保存」へも保存（写真込みで巨大すぎる場合は写真抜きJSONをドライブ保存）
+          let driveSaved = false;
+          let driveNote = '';
+          try {
+            const pCfg = loadPersonalDriveConfig(who);
+            let drivePayload = payload;
+            if (jsonText.length > 4500000 && includePhotos) {
+              drivePayload = Object.assign({}, payload, { splashMedia: null });
+              driveNote = '（写真容量が大きいためドライブ側は写真抜き）';
+            }
+            await postPersonalDriveGas(pCfg.gasUrl, {
+              action: 'saveFullAppBackup',
+              owner: who,
+              fullAppFolderTarget: DEFAULT_DRIVE_FOLDER_FULL_APP,
+              filename,
+              payload: drivePayload
+            }, 45000);
+            driveSaved = true;
+          } catch (driveErr) {
+            driveNote = '（ドライブ保存は失敗: ' + (driveErr && driveErr.message ? driveErr.message : '通信エラー') + '）';
+          }
+          showToast(
+            driveSaved
+              ? `📤 端末＋ドライブ（03_アプリ全体のデータ保存）に保存しました${driveNote}`
+              : `📤 端末へ保存完了（${filename}）${driveNote}`
+          );
         } catch (err) {
           showToast('バックアップ作成エラー: ' + err.message);
         } finally {
@@ -4509,22 +4601,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.3',
+        url: './gas/ashiato_main_gas.gs?v=8.4.4',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.3',
+        url: './gas/paircal_sync_gas.gs?v=8.4.4',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.3',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.4',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.3',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.4',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }
