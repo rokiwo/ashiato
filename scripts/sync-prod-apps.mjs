@@ -10,7 +10,7 @@ const SRC_RECEIPT = path.join(userHome, '.gemini', 'antigravity', 'scratch', 're
 const SRC_KAKEIBO = path.join(userHome, 'OneDrive', 'デスクトップ', 'kakeiflow');
 const SRC_PAIRCAL = path.join(userHome, 'OneDrive', 'デスクトップ', 'futari-calendar');
 
-const PROD_APP_VERSION = 'v8.4.5';
+const PROD_APP_VERSION = 'v8.4.6';
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -289,8 +289,13 @@ html.is-ios .kf-shell.kf-hub-embed.kf-hub-input .kf-main {
     }
   }`,
       `  function saveStore(store, storage) {
-    const stamped = Object.assign({}, store, { _savedAt: Date.now() });
-    if (typeof window !== 'undefined') window.__ASHIATO_KAKEI_STORE__ = stamped;
+    const nowTs = Date.now();
+    if (store && typeof store === 'object') store._savedAt = nowTs;
+    const stamped = Object.assign({}, store, { _savedAt: nowTs });
+    if (typeof window !== 'undefined') {
+      window.__ASHIATO_KAKEI_STORE__ = stamped;
+      window.__ASHIATO_LIVE_EDIT_COUNT__ = (window.__ASHIATO_LIVE_EDIT_COUNT__ || 0) + 1;
+    }
     mirrorToIndexedDB(IDB_STORE_KEY, stamped);
     const st = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
     if (!st) return true;
@@ -575,11 +580,13 @@ html.is-ios .kf-shell.kf-hub-embed.kf-hub-input .kf-main {
     // - Never overwrite a live edit made by the user while IDB was opening
     // - Never roll back to an older IDB snapshot if localStorage has strictly newer _savedAt or newer transactions!
     const __bootInitialSavedAt = Number(state.store && state.store._savedAt) || 0;
+    const __bootInitialEditCount = (typeof window !== 'undefined' && window.__ASHIATO_LIVE_EDIT_COUNT__) || 0;
     if (!starterMode && typeof StoreAPI.tryRecoverFromIndexedDB === 'function') {
       StoreAPI.tryRecoverFromIndexedDB().then(function (idbStore) {
         // If the user already edited & saved after boot started, never clobber live in-memory state!
         const liveSavedAt = Number(state.store && state.store._savedAt) || 0;
-        if (liveSavedAt > __bootInitialSavedAt) return;
+        const liveEditCount = (typeof window !== 'undefined' && window.__ASHIATO_LIVE_EDIT_COUNT__) || 0;
+        if (liveEditCount > __bootInitialEditCount || liveSavedAt > __bootInitialSavedAt) return;
 
         const hasIdb = Boolean(idbStore && Array.isArray(idbStore.accounts) && idbStore.accounts.length > 0);
         const idbTs = hasIdb ? (Number(idbStore._savedAt) || 0) : 0;
@@ -589,7 +596,7 @@ html.is-ios .kf-shell.kf-hub-embed.kf-hub-input .kf-main {
           let maxMs = 0;
           for (let i = 0; i < stObj.transactions.length; i++) {
             const t = stObj.transactions[i];
-            const ms = Date.parse((t && t.createdAt) || '') || 0;
+            const ms = Date.parse((t && (t.updatedAt || t.createdAt)) || '') || 0;
             if (ms > maxMs) maxMs = ms;
           }
           return maxMs;
@@ -599,13 +606,13 @@ html.is-ios .kf-shell.kf-hub-embed.kf-hub-input .kf-main {
         const idbTxLen = hasIdb && Array.isArray(idbStore.transactions) ? idbStore.transactions.length : 0;
         const lsTxLen = res.hadExistingData && Array.isArray(res.store && res.store.transactions) ? res.store.transactions.length : 0;
 
-        // Prefer whichever store has the genuinely newest transaction/save timestamp!
+        // Prefer whichever store has the genuinely newest transaction/save timestamp (strictly > so equal boot never double-runs)
         const idbEffectiveTs = Math.max(idbTs, idbLatestTxMs);
         const lsEffectiveTs = Math.max(lsTs, lsLatestTxMs);
         const preferIdb = hasIdb && (
           !res.hadExistingData ||
           idbEffectiveTs > lsEffectiveTs ||
-          (idbEffectiveTs === lsEffectiveTs && idbTxLen >= lsTxLen)
+          (idbEffectiveTs === lsEffectiveTs && idbTxLen > lsTxLen)
         );
         if (preferIdb) {
           const todayStr = CardBilling.todayYMD();

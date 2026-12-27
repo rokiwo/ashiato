@@ -307,7 +307,13 @@
     const who = (owner || getActiveOwnerKey()) === 'saya' ? 'saya' : 'yuto';
     const kStore = await readLatestKakeiStoreForOwner(who);
     const kSettings = loadKakeiSettingsObj(who);
-    const pStore = await loadPaircalStore(false);
+    let pStore = await loadPaircalStore(false);
+    // 写真非含有バックアップではペアカレ内の静的画像（約1MBのwelcomeImageConfig）を除外して軽量化
+    if (!includePhotos && pStore && pStore.metadata && pStore.metadata.welcomeImageConfig) {
+      const cleanMeta = Object.assign({}, pStore.metadata);
+      delete cleanMeta.welcomeImageConfig;
+      pStore = Object.assign({}, pStore, { metadata: cleanMeta });
+    }
     const paircalMetaLs = {};
     [
       'futarical_active_partner_v1',
@@ -321,7 +327,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.5',
+      version: 'v8.4.6',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -343,7 +349,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.5',
+      version: 'v8.4.6',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -3665,12 +3671,23 @@
       }
     });
 
-    // バージョンバッジ（右上）タップでキャッシュを消して即最新版へ強制更新
+    // バージョンバッジ（右上）タップで、まず更新前バックアップをGoogleドライブへ保存してから最新版へ強制更新
     const verPill = document.querySelector('.ver-pill');
     if (verPill) {
       verPill.style.cursor = 'pointer';
-      verPill.title = 'タップで最新バージョンへ強制更新';
+      verPill.title = 'タップでバックアップ後に最新バージョンへ更新';
+      let verUpdating = false;
       verPill.addEventListener('click', async () => {
+        if (verUpdating) return;
+        verUpdating = true;
+        showToast('☁️ 更新前バックアップを保存中...');
+        try {
+          const who = getActiveOwnerKey();
+          await Promise.race([
+            runPersonalDriveBackupNow(who, { force: true, silent: true }),
+            new Promise((resolve) => setTimeout(resolve, 12000))
+          ]);
+        } catch (ignore) {}
         showToast('🔄 最新バージョンを確認・更新中...');
         try {
           if ('caches' in window) {
@@ -4716,22 +4733,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.5',
+        url: './gas/ashiato_main_gas.gs?v=8.4.6',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.5',
+        url: './gas/paircal_sync_gas.gs?v=8.4.6',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.5',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.6',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.5',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.6',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }
