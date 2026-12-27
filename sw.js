@@ -1,10 +1,10 @@
-const CACHE_NAME = 'ashiato-v8.4.2';
+const CACHE_NAME = 'ashiato-v8.4.3';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=8.4.2',
-  './app.js?v=8.4.2',
-  './manifest.json?v=8.4.2',
+  './styles.css?v=8.4.3',
+  './app.js?v=8.4.3',
+  './manifest.json?v=8.4.3',
   './icon-192.png',
   './icon-512.png',
   './icon-maskable-512.png',

@@ -263,7 +263,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.2',
+      version: 'v8.4.3',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -525,9 +525,32 @@
       const data = await res.json();
       if (data && data.status === 'ok' && data.result && data.result.synced && data.result.item) {
         const it = data.result.item;
+        const isNewLabel = data.result.autoCreated ? '・新規登録' : '';
         reloadFrame('recipe');
         refreshGasSummaryCards(cur, true);
-        showToast(`🥬 冷蔵庫へ自動反映：「${it.name}」（${it.category}）をありにしました`);
+        showToast(
+          `🥬 冷蔵庫に「${it.name}」を入れました（${it.category}${isNewLabel}）`,
+          async () => {
+            try {
+              await fetch(cur.gasUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({
+                  action: 'setStock',
+                  passcode: cur.passcode,
+                  ingredientId: it.id,
+                  status: 'なし',
+                  addToTask: false
+                })
+              });
+              reloadFrame('recipe');
+              refreshGasSummaryCards(cur, true);
+              showToast(`↩️ 冷蔵庫の「${it.name}」を取り消しました`);
+            } catch (e) {
+              showToast('取り消しに失敗しました。冷蔵庫タブから変更してください');
+            }
+          }
+        );
       }
     } catch (ignore) {}
   }
@@ -899,13 +922,28 @@
   }
 
   let toastTimer = null;
-  function showToast(msg) {
+  function showToast(msg, undoFn) {
     const el = document.getElementById('hubToast');
     if (!el) return;
-    el.textContent = msg;
+    el.innerHTML = '';
+    const textSpan = document.createElement('span');
+    textSpan.textContent = msg;
+    el.appendChild(textSpan);
+    if (typeof undoFn === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hub-toast-undo';
+      btn.textContent = '取消';
+      btn.addEventListener('click', () => {
+        el.hidden = true;
+        clearTimeout(toastTimer);
+        void undoFn();
+      });
+      el.appendChild(btn);
+    }
     el.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.hidden = true; }, 3400);
+    toastTimer = setTimeout(() => { el.hidden = true; }, typeof undoFn === 'function' ? 5200 : 3400);
   }
 
   function escapeHtml(s) {
@@ -4313,7 +4351,7 @@
           const payload = {
             format: 'ashiato_full_backup_v1',
             appName: 'あしあと',
-            version: 'v8.4.2',
+            version: 'v8.4.3',
             exportedAt: new Date().toISOString(),
             owner: who,
             hubConfig: cur,
@@ -4471,22 +4509,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.2',
+        url: './gas/ashiato_main_gas.gs?v=8.4.3',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.2',
+        url: './gas/paircal_sync_gas.gs?v=8.4.3',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.2',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.3',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.2',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.3',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }

@@ -1665,7 +1665,7 @@ body {
   bottom: calc(82px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   z-index: 100;
-  background: rgba(15, 23, 42, 0.92);
+  background: rgba(15, 23, 42, 0.94);
   color: #FFFFFF;
   padding: 10px 16px;
   border-radius: 999px;
@@ -1673,7 +1673,26 @@ body {
   font-weight: 700;
   max-width: 92vw;
   text-align: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+}
+
+.hub-toast-undo {
+  border: none;
+  background: rgba(255, 255, 255, 0.2);
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.hub-toast-undo:active {
+  background: rgba(255, 255, 255, 0.35);
 }
 
 [hidden] {

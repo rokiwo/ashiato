@@ -746,6 +746,24 @@
     return false;
   }
 
+  const FOOD_NOISE_ORIGIN_PROMO_RE = /(?:北海道|東北|関東|関西|九州|四国|沖縄|青森県?|岩手県?|秋田県?|宮城県?|山形県?|福島県?|茨城県?|栃木県?|群馬県?|埼玉県?|千葉県?|東京都?|神奈川県?|新潟県?|長野県?|山梨県?|静岡県?|愛知県?|岐阜県?|三重県?|富山県?|石川県?|福井県?|滋賀県?|京都府?|大阪府?|兵庫県?|奈良県?|和歌山県?|鳥取県?|島根県?|岡山県?|広島県?|山口県?|徳島県?|香川県?|愛媛県?|高知県?|福岡県?|佐賀県?|長崎県?|熊本県?|大分県?|宮崎県?|鹿児島県?|国内|国産?|地元|県)産|徳用袋|お徳用|徳用|大袋|小袋|特売品?|お買い得|お買得|タイムセール|限定品?|特選|厳選|新鮮|有機|オーガニック|無添加|おいしい|各種|ファミリーパック|バリューパック/g;
+  const FOOD_QTY_PRICE_RE = /(?:[¥￥]\s*[\d,]+|[\d,]+\s*円|\d+\s*%\s*(?:off|OFF|オフ|引|引き)|(?:\d+(?:\.\d+)?|\d+\s*[〜～\-~]\s*\d+)\s*(?:kg|g|ml|l|cc|個|本|袋|束|玉|枚|パック|ネット|食入り?|丁|切れ?|尾|匹|株|房|缶|瓶|箱|ケース|セット|人前|人分|入り|入))/gi;
+  const PROCESSED_FOOD_SUFFIX_RE = /^(?:油|あぶら|おいる|オイル|酢|す|ず|じゅーす|ジュース|汁|じる|つゆ|たれ|だれ|のたれ|の素|のもと|そーす|ソース|けちゃっぷ|ケチャップ|どれっしんぐ|ドレッシング|まよねーず|マヨネーズ|じゃむ|ジャム|ぺーすと|ペースト|ぴゅーれ|ピューレ|みそ|味噌|しょうゆ|醤油|しお|塩|さとう|砂糖|みりん|酒|さけ|粉|こ|ぱうだー|パウダー|るー|ルー|すーぷ|スープ|缶|かん|瓶|びん|ふりかけ|だし|出汁|えきす|エキス|がら|ガラ|ぱん|パン|ろーる|ロール|けーき|ケーキ|ぜりー|ゼリー|ぷりん|プリン|あいす|アイス|ちょこ|チョコ|くっきー|クッキー|ちっぷす|チップス|せんべい|もち|餅|かま|カマ|かまぼこ|ちくわ|はんぺん|はむ|ハム|そーせーじ|ソーセージ|べーこん|ベーコン|ふらい|フライ|かつ|カツ|てんぷら|天ぷら|焼き|やき|揚げ|あげ|炒め|いため|煮|に|蒸し|むし|漬け|づけ|あえ|和え|さらだ|サラダ|どん|丼|めし|飯|ご飯|ごはん|おにぎり|かれー|カレー|しちゅー|シチュー|ぐらたん|グラタン|ぴざ|ピザ|ぱすた|パスタ|らーめん|ラーメン|うどん|そば|蕎麦|ぎょうざ|餃子|しゅうまい|焼売|まん|饅|ぶ|麩|こんぶ|昆布|こうじ|麹|こしょう|胡椒|ばたー|バター|ちーず|チーズ|くりーむ|クリーム|みるく|ミルク|にゅう|乳|とうにゅう|豆乳|なっとう|納豆|とうふ|豆腐|たまご|卵|味|あじ|風味|ふうみ|風|ふう|麦|むぎ|豆|まめ)/;
+  const COMPOUND_FOOD_PREFIX_END_RE = /(?:焼き|やき|揚げ|あげ|炒め|いため|煮|蒸し|むし|切り干し|きりぼし|かいわれ|乾燥|かんそう|甘|あま|塩|しお|辛|から|味付|あじつけ|中華|ちゅうか|和風|わふう|洋風|ようふう|韓国|かんこく|油|あぶら|ごま|胡麻|ぽん|ポン|すし|寿司|ぴーなっつ|ピーナッツ|くりーむ|クリーム|ちーず|チーズ|ばたー|バター|お好み|おこのみ|うすたー|ウスター|おいすたー|オイスター|とんかつ|ほわいと|ホワイト|中濃|ちゅうのう|濃厚|のうこう|なっとう|納豆|たま|玉|さつま|じゃが|さと|ながいも|やまいも|たこ|いか|えび|かに|さば|とり|鶏|ぶた|豚|ぎゅう|牛|とまと|トマト|りんご|いちご|みかん|ぶどう|れもん|ばなな|ちょこ|まっちゃ|抹茶|こーひー|みるく|豆乳|とうにゅう)$/;
+  const SAFE_SHORT_FOOD_PREFIX_RE = /^(?:新|しん|生|なま|長|なが|白|しろ|青|あお|赤|あか|黒|くろ|小|こ|大|おお|若|わか|丸|まる|本|ほん|早|はや|食|しょく|料理|りょうり|合わせ|あわせ|無塩|有塩|減塩|天然|純)$/;
+
+  function stripFoodNoiseForMatch(raw) {
+    return String(raw || '')
+      .replace(/^(?:🛒|🛍️?|✅|☑️)\s*/g, '')
+      .replace(/[🛒🛍\uFE0F]/g, '')
+      .replace(/[（(][^）)]*[）)]/g, ' ')
+      .replace(/[【\[][^】\]]*[】\]]/g, ' ')
+      .replace(FOOD_QTY_PRICE_RE, ' ')
+      .replace(FOOD_NOISE_ORIGIN_PROMO_RE, ' ')
+      .replace(/[\s\u3000・、,／/!！?？「」『』]+/g, ' ')
+      .trim();
+  }
+
   function canonicalizeFoodNorm(norm) {
     return String(norm || '')
       .replace(/玉葱|玉ねぎ|タマネギ/g, 'たまねぎ')
@@ -775,6 +793,8 @@
     if (!a || !b || a === b) return false;
     const check = (x, y) => {
       if (x.includes('たまねぎ') && (y === 'ねぎ' || y === 'ながねぎ' || y === 'あおねぎ' || y === 'しろねぎ' || y === 'こねぎ')) return true;
+      if ((x.includes('あおのり') || x.includes('青のり')) && y === 'のり') return true;
+      if ((x.includes('なまはむ') || x.includes('生はむ')) && y === 'はむ') return true;
       if (x.includes('ごまあぶら') && (y === 'ごま' || y === 'あぶら' || y === '油')) return true;
       if (x.includes('ぱんこ') && y === 'ぱん') return true;
       if (x.includes('こめこ') && (y === 'こめ' || y === '米')) return true;
@@ -789,16 +809,41 @@
     return check(a, b) || check(b, a);
   }
 
-  function matchSingleNorm(norm) {
-    const canon = canonicalizeFoodNorm(norm);
+  function isValidFoodSubstringMatch(targetCanon, kwCanon) {
+    if (!targetCanon || !kwCanon) return false;
+    if (targetCanon === kwCanon) return true;
+    if (kwCanon.length < 2) return false;
+    if (isFalseFoodSubstringMatch(targetCanon, kwCanon)) return false;
+
+    const idx = targetCanon.indexOf(kwCanon);
+    if (idx === -1) return false;
+
+    const prefix = targetCanon.slice(0, idx);
+    const suffix = targetCanon.slice(idx + kwCanon.length);
+
+    if (suffix && PROCESSED_FOOD_SUFFIX_RE.test(suffix)) return false;
+    if (prefix && COMPOUND_FOOD_PREFIX_END_RE.test(prefix)) return false;
+    if (kwCanon.length <= 2) {
+      if (suffix) return false;
+      if (prefix && !SAFE_SHORT_FOOD_PREFIX_RE.test(prefix)) return false;
+    }
+    return true;
+  }
+
+  function matchSingleNorm(norm, rawText = '') {
+    const fullCanon = canonicalizeFoodNorm(norm);
+    const stripped = rawText ? stripFoodNoiseForMatch(rawText) : '';
+    const canon = (stripped ? canonicalizeFoodNorm(normalizeText(stripped)) : '') || fullCanon;
     if (!canon) return null;
 
-    // 1. 完全一致（漢字・かな揺れ吸収＆重複登録がある場合は「あり」を優先）
+    // 1. 完全一致（元文字列 または 産地・容量除去後の本体名と一致・在庫あり優先）
     let exactMatch = null;
     for (const item of state.inventory) {
       const kws = [item.name].concat(item.aliases || []);
       for (const kw of kws) {
-        if (canonicalizeFoodNorm(normalizeText(kw)) === canon) {
+        const nkw = canonicalizeFoodNorm(normalizeText(kw));
+        if (!nkw) continue;
+        if (nkw === fullCanon || nkw === canon) {
           if (item.inStock) return item;
           if (!exactMatch) exactMatch = item;
         }
@@ -806,7 +851,7 @@
     }
     if (exactMatch) return exactMatch;
 
-    // 2. 長いキーワード優先の部分一致（誤爆ペア除外・双方向・在庫あり優先）
+    // 2. 構造ガード付き部分一致（加工品・複合語・2文字埋もれを自動遮断・在庫あり優先）
     let best = null;
     let bestScore = 0;
     for (const item of state.inventory) {
@@ -814,11 +859,10 @@
       for (const kw of kws) {
         const nkw = canonicalizeFoodNorm(normalizeText(kw));
         if (!nkw || nkw.length < 2) continue;
-        if (isFalseFoodSubstringMatch(canon, nkw)) continue;
         let score = 0;
-        if (canon.includes(nkw)) {
+        if (isValidFoodSubstringMatch(canon, nkw)) {
           score = nkw.length * 4 + (item.inStock ? 1 : 0);
-        } else if (canon.length >= 2 && nkw.includes(canon)) {
+        } else if (canon.length >= 2 && isValidFoodSubstringMatch(nkw, canon)) {
           score = canon.length * 2 + (item.inStock ? 1 : 0);
         }
         if (score > bestScore) {
@@ -832,7 +876,7 @@
 
   function matchIngredient(text) {
     const raw = String(text || '');
-    const primary = matchSingleNorm(normalizeText(raw));
+    const primary = matchSingleNorm(normalizeText(raw), raw);
     if (primary && primary.inStock) return primary;
 
     // カッコ内の代替候補（「薄力粉（または片栗粉）」「豚肉（豚バラ・豚こま・ロースなど）」等）も照合
@@ -1098,10 +1142,15 @@
 
       const syncedCount = boot.syncResult ? boot.syncResult.updatedCount : 0;
       const autoCreated = (boot.syncResult && Array.isArray(boot.syncResult.autoCreated)) ? boot.syncResult.autoCreated : [];
-      if (autoCreated.length > 0) {
-        showToast(`買い物完了から ${syncedCount}件反映（新規マスタ: ${autoCreated.join('・')}）`);
+      const updatedNames = (boot.syncResult && Array.isArray(boot.syncResult.updated))
+        ? boot.syncResult.updated.map(u => u && u.name).filter(Boolean)
+        : [];
+      const allSyncedNames = [...new Set([...updatedNames, ...autoCreated])];
+      if (allSyncedNames.length > 0) {
+        const preview = allSyncedNames.slice(0, 3).join('・') + (allSyncedNames.length > 3 ? ` ほか${allSyncedNames.length - 3}件` : '');
+        showToast(`🥬 冷蔵庫へ反映：${preview}`);
       } else if (syncedCount > 0) {
-        showToast(`買い物完了から ${syncedCount}件 を冷蔵庫「あり」に反映しました`);
+        showToast(`🥬 買い物完了から ${syncedCount}件 を冷蔵庫「あり」に反映しました`);
       }
       setSyncState('idle', '');
 
@@ -1895,7 +1944,7 @@
     renderAll();
     showToast(
       matchedItem
-        ? `「${task.title}」完了 → 冷蔵庫を「あり」にしました`
+        ? `🥬 冷蔵庫に「${matchedItem.name}」を入れました`
         : `「${task.title}」を完了にしました`,
       () => reopenShoppingTask(task.id)
     );
