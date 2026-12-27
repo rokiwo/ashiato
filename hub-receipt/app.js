@@ -49,12 +49,45 @@
     'その他・雑費': 'その他'
   };
 
+  const CUSTOM_FRIDGE_CATS_KEY = 'ashiato_custom_fridge_cats_v1';
+  const ADD_KAKEI_CAT_OPT = '__ADD_NEW_KAKEI_CAT__';
+  const ADD_FRIDGE_CAT_OPT = '__ADD_NEW_FRIDGE_CAT__';
+
+  function loadCustomFridgeCategories() {
+    try {
+      const raw = localStorage.getItem(CUSTOM_FRIDGE_CATS_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.map((s) => String(s || '').trim()).filter(Boolean) : [];
+    } catch (ignore) {
+      return [];
+    }
+  }
+
+  function saveCustomFridgeCategory(name) {
+    const clean = String(name || '').trim().slice(0, 20);
+    if (!clean) return '';
+    const existing = loadCustomFridgeCategories();
+    if (!FRIDGE_CATEGORIES.includes(clean) && !existing.includes(clean)) {
+      existing.push(clean);
+      try { localStorage.setItem(CUSTOM_FRIDGE_CATS_KEY, JSON.stringify(existing)); } catch (ignore) {}
+    }
+    return clean;
+  }
+
+  function getAllFridgeCategories(extraCat) {
+    const set = new Set(FRIDGE_CATEGORIES);
+    loadCustomFridgeCategories().forEach((c) => set.add(c));
+    if (extraCat && String(extraCat).trim()) set.add(String(extraCat).trim());
+    return Array.from(set);
+  }
+
   const state = {
     config: loadConfig(),
     selectedFiles: [],
     batches: [],
     openTasks: [],
     paymentAccounts: FALLBACK_PAYMENT_ACCOUNTS.slice(),
+    kakeiboCategories: KAKEIBO_CATEGORIES.slice(),
     activeBatch: null,
     justAnalyzedBatch: null,
     isCommitting: false,
@@ -199,6 +232,16 @@
 
   async function refreshPaymentAccountsFromKakeiFlow() {
     const store = await loadKakeiStoreLocal();
+    const mergedCats = new Set(KAKEIBO_CATEGORIES);
+    if (store && Array.isArray(store.categoryGroups)) {
+      store.categoryGroups.forEach((cg) => {
+        if (cg && cg.name && cg.type !== 'income') {
+          mergedCats.add(String(cg.name).trim());
+        }
+      });
+    }
+    state.kakeiboCategories = Array.from(mergedCats);
+
     if (store && Array.isArray(store.accounts) && store.accounts.length > 0) {
       const usable = store.accounts
         .filter((a) => a && a.id && a.type !== 'reserve')
@@ -212,6 +255,41 @@
       }
     }
     state.paymentAccounts = FALLBACK_PAYMENT_ACCOUNTS.slice();
+  }
+
+  async function addNewKakeiboCategoryToStore(catName) {
+    const clean = String(catName || '').trim().slice(0, 24);
+    if (!clean) return '';
+    if (!state.kakeiboCategories.includes(clean)) {
+      state.kakeiboCategories.push(clean);
+    }
+    try {
+      const store = await loadKakeiStoreLocal();
+      if (store && Array.isArray(store.accounts)) {
+        if (!Array.isArray(store.categoryGroups)) store.categoryGroups = [];
+        const exists = store.categoryGroups.some((c) => c && String(c.name || '').trim() === clean);
+        if (!exists) {
+          const palette = ['#0EA5E9', '#10B981', '#F59E0B', '#EC4899', '#8B5CF6', '#14B8A6', '#F97316'];
+          const color = palette[store.categoryGroups.length % palette.length];
+          store.categoryGroups.push({
+            id: 'cat-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+            name: clean,
+            icon: '🏷️',
+            color,
+            type: 'expense',
+            subCategories: []
+          });
+          const owner = getActiveOwnerKey();
+          const stamped = Object.assign({}, store, { _savedAt: Date.now() });
+          await writeIdbKey('KakeiFlowBackupDB', 'kv', 'latest_store_' + owner, stamped);
+          try {
+            localStorage.setItem('kakeiflow_store_data_permanent_' + owner, JSON.stringify(stamped));
+          } catch (ignore) {}
+          notifyParent({ type: 'life-hub:kakeibo-updated' });
+        }
+      }
+    } catch (ignore) {}
+    return clean;
   }
 
   /**
@@ -628,9 +706,10 @@
       entries.forEach((ent, eIdx) => {
         const row = document.createElement('div');
         row.className = 'entry-row' + (ent.needsReview ? ' flagged' : '') + (ent.enabled === false ? ' disabled' : '');
-        const catOpts = KAKEIBO_CATEGORIES.map((c) =>
-          `<option value="${c}" ${ent.category === c ? 'selected' : ''}>${c}</option>`
-        ).join('');
+        const kCats = Array.from(new Set(state.kakeiboCategories.concat(ent.category ? [ent.category] : [])));
+        const catOpts = kCats.map((c) =>
+          `<option value="${escapeHtml(c)}" ${ent.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`
+        ).join('') + `<option value="${ADD_KAKEI_CAT_OPT}">＋ 新しいカテゴリを追加...</option>`;
         row.innerHTML = `
           <input type="checkbox" ${ent.enabled !== false ? 'checked' : ''} aria-label="登録ON/OFF" />
           <select class="inline-select">${catOpts}</select>
@@ -642,8 +721,21 @@
           ent.enabled = e.target.checked;
           renderReview();
         });
-        row.querySelector('select').addEventListener('change', (e) => {
-          ent.category = e.target.value;
+        row.querySelector('select').addEventListener('change', async (e) => {
+          const val = e.target.value;
+          if (val === ADD_KAKEI_CAT_OPT) {
+            const addedRaw = window.prompt('新しく追加する家計簿カテゴリ名を入力してください（例：ペット費、カフェ・お菓子）', '');
+            const clean = String(addedRaw || '').trim();
+            if (clean) {
+              const saved = await addNewKakeiboCategoryToStore(clean);
+              ent.category = saved;
+              ent.subCategory = '';
+              showToast(`🏷️ 家計簿カテゴリ「${saved}」を追加しました`);
+            }
+            renderReview();
+            return;
+          }
+          ent.category = val;
           ent.subCategory = '';
         });
         row.querySelector('input[type="number"]').addEventListener('change', (e) => {
@@ -674,25 +766,42 @@
         fWrap.innerHTML = '<div class="card-desc" style="margin-top:6px;">食品・調味料の抽出なし</div>';
       } else {
         fridgeItems.forEach((fi, fIdx) => {
-          fi.category = normalizeFridgeCategory(fi.category, fi.name);
+          const customList = loadCustomFridgeCategories();
+          if (!customList.includes(String(fi.category || '').trim())) {
+            fi.category = normalizeFridgeCategory(fi.category, fi.name);
+          }
           const row = document.createElement('div');
           row.className = 'fridge-row';
-          const fCatOpts = FRIDGE_CATEGORIES.map((c) =>
-            `<option value="${c}" ${fi.category === c ? 'selected' : ''}>${c}</option>`
-          ).join('');
+          const allFCats = getAllFridgeCategories(fi.category);
+          const fCatOpts = allFCats.map((c) =>
+            `<option value="${escapeHtml(c)}" ${fi.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`
+          ).join('') + `<option value="${ADD_FRIDGE_CAT_OPT}">＋ 新しいカテゴリを追加...</option>`;
           row.innerHTML = `
             <input type="checkbox" ${fi.enabled !== false ? 'checked' : ''} aria-label="在庫登録" />
             <input class="inline-input" type="text" value="${escapeHtml(fi.name || '')}" placeholder="食材名" />
             <button type="button" class="mini-del-btn" aria-label="削除">✕</button>
             <select class="inline-select">${fCatOpts}</select>
-            <input class="inline-input qty-input" type="text" value="${escapeHtml(fi.quantity || '1')}" placeholder="数量（例: 1パック）" />
+            <input class="inline-input qty-input" type="text" value="${escapeHtml(fi.quantity || '1')}" placeholder="数量（目安）" />
           `;
           row.querySelector('input[type="checkbox"]').addEventListener('change', (e) => {
             fi.enabled = e.target.checked;
             updateCommitSummary();
           });
           row.querySelectorAll('input[type="text"]')[0].addEventListener('input', (e) => { fi.name = e.target.value; });
-          row.querySelector('select').addEventListener('change', (e) => { fi.category = e.target.value; });
+          row.querySelector('select').addEventListener('change', (e) => {
+            const val = e.target.value;
+            if (val === ADD_FRIDGE_CAT_OPT) {
+              const addedRaw = window.prompt('新しく追加する食材カテゴリ名を入力してください（例：果物、飲み物、冷凍食品、お菓子）', '');
+              const saved = saveCustomFridgeCategory(addedRaw);
+              if (saved) {
+                fi.category = saved;
+                showToast(`🏷️ 食材カテゴリ「${saved}」を追加しました`);
+              }
+              renderReview();
+              return;
+            }
+            fi.category = val;
+          });
           row.querySelectorAll('input[type="text"]')[1].addEventListener('input', (e) => { fi.quantity = e.target.value; });
           row.querySelector('.mini-del-btn').addEventListener('click', () => {
             fridgeItems.splice(fIdx, 1);

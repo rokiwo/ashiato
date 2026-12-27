@@ -100,6 +100,8 @@
     if (c === '豆腐・加工品') return '加工品';
     if (c === '主食・乾物') return (nameStr && DRY_ITEM_RE.test(nameStr)) ? '乾物' : '主食';
     if (c === '調味料・その他') return '調味料';
+    // ユーザーが独自に追加したカスタムカテゴリ（例：飲み物・果物・お菓子・冷凍食品等）はそのまま保持する
+    if (c) return c;
     if (nameStr && PROCESSED_FOOD_RE.test(nameStr)) return '加工品';
     return nameStr ? guessIngredientCategory(nameStr) : '野菜';
   }
@@ -2547,7 +2549,8 @@
       });
       summaryBar.appendChild(allBtn);
 
-      CATEGORY_ORDER.forEach(cat => {
+      const pillCats = CATEGORY_ORDER.concat([...counts.keys()].filter(c => !CATEGORY_ORDER.includes(c)));
+      pillCats.forEach(cat => {
         const cnt = counts.get(cat) || 0;
         if (cnt === 0) return;
         const btn = document.createElement('button');
@@ -2665,10 +2668,17 @@
       document.body.appendChild(picker);
     }
     const curCat = normalizeCategoryName(item.category, item.name);
-    const btnsHtml = CATEGORY_ORDER.map(c => {
+    let customSaved = [];
+    try {
+      const rawC = localStorage.getItem('ashiato_custom_fridge_cats_v1');
+      if (rawC) customSaved = JSON.parse(rawC) || [];
+    } catch {}
+    const fromInv = (state.inventory || []).map(i => normalizeCategoryName(i.category, i.name)).filter(Boolean);
+    const pickerCats = Array.from(new Set(CATEGORY_ORDER.concat(customSaved, fromInv, [curCat])));
+    const btnsHtml = pickerCats.map(c => {
       const isCur = c === curCat;
       return `<button type="button" data-pick-cat="${escapeHtml(c)}" style="padding:10px 8px;border-radius:10px;border:2px solid ${isCur ? '#2563EB' : '#E2E8F0'};background:${isCur ? '#EFF6FF' : '#fff'};font-size:13px;font-weight:800;cursor:pointer;color:#0F172A;">${CATEGORY_ICONS[c] || '📦'} ${escapeHtml(c)}</button>`;
-    }).join('');
+    }).join('') + `<button type="button" id="addNewFridgeCatPickerBtn" style="padding:10px 8px;border-radius:10px;border:2px dashed #10B981;background:#ECFDF5;font-size:12.5px;font-weight:800;cursor:pointer;color:#047857;">＋ 新規追加</button>`;
 
     picker.innerHTML = `
       <div style="background:#fff;border-radius:18px;padding:16px;width:100%;max-width:340px;box-shadow:0 18px 40px rgba(0,0,0,0.25);">
@@ -2681,6 +2691,19 @@
     `;
     picker.style.display = 'flex';
     picker.querySelector('#closeCatPickerBtn').onclick = () => { picker.style.display = 'none'; };
+    const addNewBtn = picker.querySelector('#addNewFridgeCatPickerBtn');
+    if (addNewBtn) {
+      addNewBtn.onclick = () => {
+        const added = String(window.prompt('新しく追加する食材カテゴリ名を入力してください（例：果物、飲み物、お菓子、冷凍食品）', '') || '').trim().slice(0, 20);
+        if (!added) return;
+        try {
+          const nextCustom = Array.from(new Set(customSaved.concat([added]))).filter(c => !CATEGORY_ORDER.includes(c));
+          localStorage.setItem('ashiato_custom_fridge_cats_v1', JSON.stringify(nextCustom));
+        } catch {}
+        picker.style.display = 'none';
+        changeMasterItemCategory(item.id, added);
+      };
+    }
     picker.querySelectorAll('[data-pick-cat]').forEach(btn => {
       btn.onclick = () => {
         const nextCat = btn.getAttribute('data-pick-cat');
