@@ -89,6 +89,7 @@
     paymentAccounts: FALLBACK_PAYMENT_ACCOUNTS.slice(),
     kakeiboCategories: KAKEIBO_CATEGORIES.slice(),
     activeBatch: null,
+    activeReceiptIdx: 0,
     justAnalyzedBatch: null,
     isCommitting: false,
     view: 'home' // 'home' | 'review'
@@ -531,6 +532,7 @@
     await refreshPaymentAccountsFromKakeiFlow();
     state.view = 'review';
     state.activeBatch = JSON.parse(JSON.stringify(batch));
+    state.activeReceiptIdx = 0;
     document.getElementById('homeView').hidden = true;
     document.getElementById('reviewView').hidden = false;
     document.getElementById('backToHomeBtn').hidden = false;
@@ -595,22 +597,77 @@
     });
   }
 
-  // --- 確認画面描画（元の使いやすい編集UIをそのまま維持） ---
+  // --- 確認画面描画（1枚ずつ集中して編集できるUI） ---
   function renderReview() {
     const batch = state.activeBatch;
     if (!batch || !batch.data) return;
     const receipts = Array.isArray(batch.data.receipts) ? batch.data.receipts : [];
-    document.getElementById('reviewBatchMeta').textContent =
-      `確認待ち（${receipts.length}枚のレシート）`;
+    if (state.activeReceiptIdx < 0 || state.activeReceiptIdx >= receipts.length) {
+      state.activeReceiptIdx = 0;
+    }
+
+    const curRcpt = receipts[state.activeReceiptIdx] || receipts[0];
+    const batchPos = Math.max(1, state.batches.findIndex((b) => b.batchId === batch.batchId) + 1);
+    const metaEl = document.getElementById('reviewBatchMeta');
+    if (receipts.length > 1) {
+      metaEl.textContent = `📄 ${state.activeReceiptIdx + 1} / ${receipts.length} 枚目：${(curRcpt && curRcpt.storeName) || 'レシート'}`;
+    } else if (state.batches.length > 1) {
+      metaEl.textContent = `📄 確認中（全${state.batches.length}件中 ${batchPos}件目：${(curRcpt && curRcpt.storeName) || 'レシート'}）`;
+    } else {
+      metaEl.textContent = `📄 ${(curRcpt && curRcpt.storeName) || '確認待ちレシート'}`;
+    }
 
     renderStepStatus(batch.stepState);
 
     const container = document.getElementById('receiptCardsContainer');
     container.innerHTML = '';
 
-    const defaultAccId = state.paymentAccounts[0] ? state.paymentAccounts[0].id : 'acc-cash-wallet';
+    // もし1バッチ内に複数枚のレシートが入っている場合も、1枚ずつ切替バーで集中編集できるようにする
+    if (receipts.length > 1) {
+      const pager = document.createElement('div');
+      pager.className = 'card';
+      pager.style.cssText = 'padding:10px 12px;margin-bottom:10px;background:#F8FAFC;border:1px solid #CBD5E1;';
+      const pillsHtml = receipts.map((r, i) => {
+        const isCur = i === state.activeReceiptIdx;
+        const warn = r.needsReview || r.isDuplicate ? '⚠️' : '';
+        return `<button type="button" data-rcpt-idx="${i}" style="padding:5px 10px;border-radius:999px;border:1.5px solid ${isCur ? '#059669' : '#CBD5E1'};background:${isCur ? '#ECFDF5' : '#FFFFFF'};color:${isCur ? '#047857' : '#475569'};font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap;">${i + 1}. ${escapeHtml(r.storeName || 'レシート')}${warn}</button>`;
+      }).join('');
+      pager.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+          <button type="button" id="rcptPrevBtn" class="btn btn-outline btn-sm" ${state.activeReceiptIdx <= 0 ? 'disabled' : ''}>◀ 前へ</button>
+          <strong style="font-size:13px;color:#0F172A;">${state.activeReceiptIdx + 1} / ${receipts.length} 枚目を編集中</strong>
+          <button type="button" id="rcptNextBtn" class="btn btn-outline btn-sm" ${state.activeReceiptIdx >= receipts.length - 1 ? 'disabled' : ''}>次へ ▶</button>
+        </div>
+        <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;">${pillsHtml}</div>
+      `;
+      pager.querySelector('#rcptPrevBtn').addEventListener('click', () => {
+        if (state.activeReceiptIdx > 0) {
+          state.activeReceiptIdx--;
+          renderReview();
+          window.scrollTo(0, 0);
+        }
+      });
+      pager.querySelector('#rcptNextBtn').addEventListener('click', () => {
+        if (state.activeReceiptIdx < receipts.length - 1) {
+          state.activeReceiptIdx++;
+          renderReview();
+          window.scrollTo(0, 0);
+        }
+      });
+      pager.querySelectorAll('[data-rcpt-idx]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.activeReceiptIdx = Number(btn.dataset.rcptIdx) || 0;
+          renderReview();
+          window.scrollTo(0, 0);
+        });
+      });
+      container.appendChild(pager);
+    }
 
-    receipts.forEach((rcpt) => {
+    const defaultAccId = state.paymentAccounts[0] ? state.paymentAccounts[0].id : 'acc-cash-wallet';
+    const visibleReceipts = curRcpt ? [curRcpt] : [];
+
+    visibleReceipts.forEach((rcpt) => {
       const entries = Array.isArray(rcpt.kakeiboEntries) ? rcpt.kakeiboEntries : [];
       const fridgeItems = Array.isArray(rcpt.fridgeItems) ? rcpt.fridgeItems : [];
       const enabledSum = entries
@@ -935,15 +992,34 @@
 
   // --- 解析後の選択モーダル（今すぐ確認 / あとで確認） ---
   function showPostAnalyzeChoice(batch) {
-    state.justAnalyzedBatch = batch;
-    const rcpts = (batch && batch.data && Array.isArray(batch.data.receipts)) ? batch.data.receipts : [];
-    const total = rcpts.reduce((s, r) => s + Math.round(Number(r.receiptTotal || 0)), 0);
-    const fridgeCnt = rcpts.reduce((s, r) => s + (Array.isArray(r.fridgeItems) ? r.fridgeItems.length : 0), 0);
-    const taskCnt = (batch && batch.data && Array.isArray(batch.data.matchedTasks)) ? batch.data.matchedTasks.length : 0;
-    const stores = rcpts.map((r) => r.storeName || '不明').join('・') || 'レシート';
+    const allBatches = (batch && Array.isArray(batch.batches) && batch.batches.length > 0) ? batch.batches : [batch];
+    state.justAnalyzedBatch = allBatches[0] || batch;
+    const allRcpts = [];
+    let taskCnt = 0;
+    allBatches.forEach((b) => {
+      if (b && b.data && Array.isArray(b.data.receipts)) {
+        b.data.receipts.forEach((r) => allRcpts.push(r));
+      }
+      if (b && b.data && Array.isArray(b.data.matchedTasks)) {
+        taskCnt += b.data.matchedTasks.length;
+      }
+    });
+    const total = allRcpts.reduce((s, r) => s + Math.round(Number(r.receiptTotal || 0)), 0);
+    const fridgeCnt = allRcpts.reduce((s, r) => s + (Array.isArray(r.fridgeItems) ? r.fridgeItems.length : 0), 0);
+    const stores = allRcpts.map((r) => r.storeName || '不明').join('・') || 'レシート';
+
+    const reviewBtn = document.getElementById('choiceReviewNowBtn');
+    const laterBtn = document.getElementById('choiceSaveLaterBtn');
+    if (allBatches.length > 1) {
+      if (reviewBtn) reviewBtn.textContent = `✅ 1枚目から順番に確認する（全${allBatches.length}枚）`;
+      if (laterBtn) laterBtn.textContent = `📥 あとで確認する（${allBatches.length}枚を一時保存）`;
+    } else {
+      if (reviewBtn) reviewBtn.textContent = '✅ 今すぐ確認して自動反映する';
+      if (laterBtn) laterBtn.textContent = '📥 あとで確認する（一時保存）';
+    }
 
     document.getElementById('postAnalyzeSummary').innerHTML =
-      `${escapeHtml(stores)}（${rcpts.length}枚）<br/>税込合計 <strong>¥${total.toLocaleString()}</strong> ／ 食材 <strong>${fridgeCnt}品</strong> ／ ToDo一致 <strong>${taskCnt}件</strong>`;
+      `${escapeHtml(stores)}（${allRcpts.length}枚${allBatches.length > 1 ? '・1枚ずつ処理できます' : ''}）<br/>税込合計 <strong>¥${total.toLocaleString()}</strong> ／ 食材 <strong>${fridgeCnt}品</strong> ／ ToDo一致 <strong>${taskCnt}件</strong>`;
     document.getElementById('postAnalyzeModal').hidden = false;
   }
 
@@ -1091,10 +1167,6 @@
       }
 
       if (result.allOk || result.status === 'done') {
-        const summaryMsg =
-          `✅ 自動反映完了！家計簿${st.kakeibo?.count || 0}件・冷蔵庫${st.fridge?.count || 0}品・ToDo${st.tasks?.count || 0}件`;
-        showToast(summaryMsg);
-        showHomeView();
         await loadBatches(true);
         const rawMatches = Array.isArray(editedData && editedData.matchedTasks)
           ? editedData.matchedTasks
@@ -1106,12 +1178,25 @@
             title: String(tm.title || tm.taskTitle || '')
           }))
           .filter((tm) => tm.taskId || tm.title);
+
+        const summaryMsg = state.batches.length > 0
+          ? `✅ 反映完了！（家計簿${st.kakeibo?.count || 0}件・冷蔵庫${st.fridge?.count || 0}品）次のレシート（残り${state.batches.length}枚）を開きます`
+          : `✅ すべて反映完了！家計簿${st.kakeibo?.count || 0}件・冷蔵庫${st.fridge?.count || 0}品・ToDo${st.tasks?.count || 0}件`;
+
         notifyParent({
           type: 'life-hub:receipt-committed',
           remainingCount: state.batches.length,
           summary: summaryMsg,
           completedTasks
         });
+
+        if (state.batches.length > 0) {
+          showToast(summaryMsg);
+          await openReviewView(state.batches[0]);
+        } else {
+          showToast(summaryMsg);
+          showHomeView();
+        }
       } else {
         state.activeBatch.status = result.status || 'partial';
         state.activeBatch.stepState = result.stepState;
