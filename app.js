@@ -321,7 +321,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.4',
+      version: 'v8.4.5',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -343,7 +343,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.4',
+      version: 'v8.4.5',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -424,7 +424,9 @@
         listBackups: 'personalDriveListBackups',
         loadBackup: 'personalDriveLoadBackup',
         saveBackup: 'personalDriveSaveBackup',
-        saveFullAppBackup: 'saveFullAppBackupJson'
+        saveFullAppBackup: 'saveFullAppBackupJson',
+        listFullBackups: 'listFullAppBackups',
+        loadFullBackup: 'loadFullAppBackupJson'
       };
       if (actionMap[reqBody.action]) {
         reqBody.action = actionMap[reqBody.action];
@@ -535,6 +537,79 @@
     }, delayMs);
   }
 
+  async function applyFullAppBackupPayload(parsed, fallbackOwner) {
+    if (!parsed || typeof parsed !== 'object') return [];
+    const activeWho = (fallbackOwner || getActiveOwnerKey()) === 'saya' ? 'saya' : 'yuto';
+    const restoredParts = [];
+
+    if (parsed.format === 'ashiato_full_backup_v2' || parsed.format === 'ashiato_full_backup_v1') {
+      const targetOwner = (parsed.owner === 'saya' || parsed.owner === 'yuto') ? parsed.owner : activeWho;
+
+      if (parsed.hubConfig && typeof parsed.hubConfig === 'object') {
+        const mergedCfg = Object.assign({}, loadHubConfig(), parsed.hubConfig, { owner: activeWho });
+        syncConfigToAllProdApps(mergedCfg);
+        restoredParts.push('共通＆GAS設定');
+      }
+
+      // ゆうと・さや両方の家計簿が含まれている場合はそれぞれの保存領域へ安全に復元（現在の利用者切替は維持）
+      let restoredYuto = false;
+      let restoredSaya = false;
+      if (parsed.kakeiboYuto && Array.isArray(parsed.kakeiboYuto.accounts)) {
+        await writeKakeiStoreSafely('yuto', parsed.kakeiboYuto);
+        if (parsed.kakeiboSettingsYuto && typeof parsed.kakeiboSettingsYuto === 'object') {
+          saveKakeiSettingsObj(parsed.kakeiboSettingsYuto, 'yuto');
+        }
+        restoredYuto = true;
+        restoredParts.push(`家計簿(ゆうと ${Array.isArray(parsed.kakeiboYuto.transactions) ? parsed.kakeiboYuto.transactions.length : 0}件)`);
+      }
+      if (parsed.kakeiboSaya && Array.isArray(parsed.kakeiboSaya.accounts)) {
+        await writeKakeiStoreSafely('saya', parsed.kakeiboSaya);
+        if (parsed.kakeiboSettingsSaya && typeof parsed.kakeiboSettingsSaya === 'object') {
+          saveKakeiSettingsObj(parsed.kakeiboSettingsSaya, 'saya');
+        }
+        restoredSaya = true;
+        restoredParts.push(`家計簿(さや ${Array.isArray(parsed.kakeiboSaya.transactions) ? parsed.kakeiboSaya.transactions.length : 0}件)`);
+      }
+
+      // 旧v1形式（単体kakeiboStore）フォールバック
+      if (!restoredYuto && !restoredSaya && parsed.kakeiboStore && Array.isArray(parsed.kakeiboStore.accounts)) {
+        await writeKakeiStoreSafely(targetOwner, parsed.kakeiboStore);
+        restoredParts.push(`家計簿(${targetOwner === 'saya' ? 'さや' : 'ゆうと'})`);
+        if (parsed.kakeiboSettings && typeof parsed.kakeiboSettings === 'object') {
+          saveKakeiSettingsObj(parsed.kakeiboSettings, targetOwner);
+          restoredParts.push('予算設定');
+        }
+      }
+
+      if (parsed.paircalStore && typeof parsed.paircalStore === 'object') {
+        await savePaircalStore(parsed.paircalStore, { replaceAll: true });
+        restoredParts.push('ペアカレ');
+      }
+      if (parsed.paircalMetaLs && typeof parsed.paircalMetaLs === 'object') {
+        Object.entries(parsed.paircalMetaLs).forEach(([k, v]) => {
+          if (typeof v === 'string') safeSetLs(k, v);
+        });
+      }
+      if (parsed.splashMedia && typeof parsed.splashMedia === 'object') {
+        await saveSplashMedia(activeWho, parsed.splashMedia.photos || [], parsed.splashMedia.message || DEFAULT_SPLASH_MSG);
+        restoredParts.push('起動時写真');
+      }
+    } else if (Array.isArray(parsed.accounts) || (parsed.store && Array.isArray(parsed.store.accounts))) {
+      const kStoreObj = Array.isArray(parsed.accounts) ? parsed : parsed.store;
+      await writeKakeiStoreSafely(activeWho, kStoreObj);
+      restoredParts.push(`家計簿(${activeWho === 'saya' ? 'さや' : 'ゆうと'})`);
+      if (parsed.settings && typeof parsed.settings === 'object') {
+        saveKakeiSettingsObj(parsed.settings, activeWho);
+        restoredParts.push('予算設定');
+      }
+    } else if (parsed.events && (parsed.shifts || parsed.stamps || parsed.version)) {
+      await savePaircalStore(parsed, { replaceAll: true });
+      restoredParts.push('ペアカレ');
+    }
+
+    return restoredParts;
+  }
+
   async function maybeAutoRecoverOrPeriodicBackup(owner) {
     const who = (owner || getActiveOwnerKey()) === 'saya' ? 'saya' : 'yuto';
     const cfg = await hydratePersonalDriveConfigFromIdb(who);
@@ -543,30 +618,66 @@
     try {
       const localK = await readLatestKakeiStoreForOwner(who);
       const localTxCount = (localK && Array.isArray(localK.transactions)) ? localK.transactions.length : 0;
+      const localP = await loadPaircalStore(false).catch(() => null);
+      const localEventCount = (localP && localP.events && typeof localP.events === 'object') ? Object.keys(localP.events).length : 0;
       const folderTarget = normalizeFolderTargetForOwner(cfg.folderTarget, who);
-      // 万一スマホ側のローカル家計簿が空になっていた場合のみ、個人ドライブから自動復旧！
+
+      let recoveredAny = false;
+      const recoveredLabels = [];
+
+      // ① ローカル家計簿が空なら 01_ゆうと用 / 02_さや用 から自動復元
       if (localTxCount === 0) {
         const res = await postPersonalDriveGas(cfg.gasUrl, {
           action: 'loadBackup',
           owner: who,
           folderTarget
-        }, 25000);
+        }, 25000).catch(() => null);
         if (res && res.found && res.payload) {
           const remoteTx = (res.payload.kakeiboStore && Array.isArray(res.payload.kakeiboStore.transactions))
             ? res.payload.kakeiboStore.transactions.length
             : 0;
           if (remoteTx > 0) {
             await applyPersonalDriveBackupPayload(res.payload, who);
-            reloadFrame('kakeibo');
-            refreshBudgetCard();
-            showToast(`☁️ Googleドライブ（${res.folderName || defaultDriveFolderLabelForOwner(who)}）から家計簿（明細${remoteTx}件）と設定を自動復元しました`);
-            return;
+            recoveredAny = true;
+            recoveredLabels.push(`家計簿(${remoteTx}件)`);
           }
         }
+      }
+
+      // ② ペアカレも空（または個人フォルダが空だった）場合は 03_アプリ全体のデータ保存 から自動復元
+      if (localEventCount === 0 || (localTxCount === 0 && !recoveredAny)) {
+        const fullRes = await postPersonalDriveGas(cfg.gasUrl, {
+          action: 'loadFullBackup',
+          owner: who,
+          fullAppFolderTarget: DEFAULT_DRIVE_FOLDER_FULL_APP
+        }, 25000).catch(() => null);
+        if (fullRes && fullRes.found && fullRes.payload) {
+          const fp = fullRes.payload;
+          const hasK = Boolean(
+            (who === 'saya' ? fp.kakeiboSaya : fp.kakeiboYuto)?.transactions?.length ||
+            fp.kakeiboStore?.transactions?.length
+          );
+          const hasP = Boolean(fp.paircalStore && fp.paircalStore.events && Object.keys(fp.paircalStore.events).length > 0);
+          if ((localTxCount === 0 && !recoveredAny && hasK) || (localEventCount === 0 && hasP)) {
+            const parts = await applyFullAppBackupPayload(fp, who);
+            if (parts.length > 0) {
+              recoveredAny = true;
+              recoveredLabels.push(...parts);
+            }
+          }
+        }
+      }
+
+      if (recoveredAny) {
+        paircalStoreCacheAt = 0;
+        reloadLoadedFrames();
+        await refreshHomeDashboard(true, true);
+        showToast(`☁️ Googleドライブから自動復元しました：${[...new Set(recoveredLabels)].join('・')}`);
         return;
       }
+
       // 普段の起動ではドライブを読まず、12時間以上バックアップが空いていれば裏で1回だけ保存
-      if (cfg.autoEnabled !== false) {
+      if (cfg.autoEnabled !== false && localTxCount > 0) {
         const lastMs = Date.parse(cfg.lastBackupAt || '') || 0;
         if (!lastMs || (Date.now() - lastMs) > 12 * 3600 * 1000) {
           void runPersonalDriveBackupNow(who, { silent: true });
@@ -4423,40 +4534,52 @@
       exportFullBtn.addEventListener('click', async () => {
         exportFullBtn.disabled = true;
         const origLabel = exportFullBtn.textContent;
-        exportFullBtn.textContent = '⏳ 端末＋ドライブへ保存中...';
+        exportFullBtn.textContent = '⏳ ゆうと・さや両方を統合して保存中...';
         try {
           const who = getActiveOwnerKey();
           const includePhotos = Boolean(document.getElementById('hubBackupIncludePhotosChk')?.checked);
-          const payload = await buildFullAppBackupPayload(who, includePhotos);
-          const jsonText = JSON.stringify(payload, null, 2);
-          const filename = `ashiato_backup_${who}_${todayYmd()}.json`;
-          downloadTextFile(filename, jsonText, 'application/json;charset=utf-8');
+          const localPayload = await buildFullAppBackupPayload(who, includePhotos);
+          const localJsonText = JSON.stringify(localPayload, null, 2);
 
-          // 同時に Googleドライブ「03_アプリ全体のデータ保存」へも保存（写真込みで巨大すぎる場合は写真抜きJSONをドライブ保存）
+          // GASで「01_ゆうと用」「02_さや用」の最新家計簿も自動合体し、2人分完全版JSONを「03_アプリ全体のデータ保存」に保存＆端末へも同じ完全版をダウンロード！
+          let finalDownloadObj = localPayload;
+          let finalFilename = `ashiato_backup_all_${todayYmd()}.json`;
           let driveSaved = false;
           let driveNote = '';
+          let bothNote = '';
           try {
             const pCfg = loadPersonalDriveConfig(who);
-            let drivePayload = payload;
-            if (jsonText.length > 4500000 && includePhotos) {
-              drivePayload = Object.assign({}, payload, { splashMedia: null });
-              driveNote = '（写真容量が大きいためドライブ側は写真抜き）';
+            const drivePayload = (localJsonText.length > 4500000 && includePhotos)
+              ? Object.assign({}, localPayload, { splashMedia: null })
+              : localPayload;
+            if (localJsonText.length > 4500000 && includePhotos) {
+              driveNote = '（ドライブ側は写真抜き）';
             }
-            await postPersonalDriveGas(pCfg.gasUrl, {
+            const res = await postPersonalDriveGas(pCfg.gasUrl, {
               action: 'saveFullAppBackup',
               owner: who,
               fullAppFolderTarget: DEFAULT_DRIVE_FOLDER_FULL_APP,
-              filename,
+              returnCombined: true,
               payload: drivePayload
             }, 45000);
             driveSaved = true;
+            if (res && res.combinedPayload) {
+              finalDownloadObj = includePhotos && localPayload.splashMedia
+                ? Object.assign({}, res.combinedPayload, { splashMedia: localPayload.splashMedia })
+                : res.combinedPayload;
+              const sum = res.combinedPayload.summary || {};
+              bothNote = `（ゆうと${sum.yutoTxCount || 0}件＋さや${sum.sayaTxCount || 0}件）`;
+            }
           } catch (driveErr) {
-            driveNote = '（ドライブ保存は失敗: ' + (driveErr && driveErr.message ? driveErr.message : '通信エラー') + '）';
+            finalFilename = `ashiato_backup_${who}_${todayYmd()}.json`;
+            driveNote = '（ドライブ連携失敗のため端末分のみ保存）';
           }
+
+          downloadTextFile(finalFilename, JSON.stringify(finalDownloadObj, null, 2), 'application/json;charset=utf-8');
           showToast(
             driveSaved
-              ? `📤 端末＋ドライブ（03_アプリ全体のデータ保存）に保存しました${driveNote}`
-              : `📤 端末へ保存完了（${filename}）${driveNote}`
+              ? `📤 端末＋ドライブ（03_全体保存）へ2人分保存完了${bothNote}${driveNote}`
+              : `📤 端末へ保存完了（${finalFilename}）${driveNote}`
           );
         } catch (err) {
           showToast('バックアップ作成エラー: ' + err.message);
@@ -4467,7 +4590,50 @@
       });
     }
 
-    // 📥 バックアップファイルから復元・機種変更引継ぎ（あしあと／旧KakeiFlow／旧ペアカレ自動判別）
+    // ☁️ Googleドライブ（03_アプリ全体のデータ保存）から 2人分＋ペアカレをワンタップ自動復元
+    const restoreFullDriveBtn = document.getElementById('hubRestoreFullDriveBtn');
+    if (restoreFullDriveBtn) {
+      restoreFullDriveBtn.addEventListener('click', async () => {
+        const who = getActiveOwnerKey();
+        const ok = await showHubConfirm(
+          'Googleドライブ（03_アプリ全体のデータ保存）の最新バックアップから、ゆうと・さやの家計簿とペアカレをまとめて復元しますか？',
+          '復元する'
+        );
+        if (!ok) return;
+        restoreFullDriveBtn.disabled = true;
+        const origTxt = restoreFullDriveBtn.textContent;
+        restoreFullDriveBtn.textContent = '⏳ ドライブから復元中...';
+        try {
+          const pCfg = loadPersonalDriveConfig(who);
+          const res = await postPersonalDriveGas(pCfg.gasUrl, {
+            action: 'loadFullBackup',
+            owner: who,
+            fullAppFolderTarget: DEFAULT_DRIVE_FOLDER_FULL_APP
+          }, 30000);
+          if (!res || !res.found || !res.payload) {
+            showToast('⚠️ 03_アプリ全体のデータ保存にバックアップが見つかりませんでした');
+            return;
+          }
+          const restoredParts = await applyFullAppBackupPayload(res.payload, who);
+          if (restoredParts.length > 0) {
+            modal.hidden = true;
+            paircalStoreCacheAt = 0;
+            reloadLoadedFrames();
+            await refreshHomeDashboard(true, true);
+            showToast(`✅ ドライブから復元完了：${restoredParts.join('・')}`);
+          } else {
+            showToast('⚠️ 復元できるデータが見つかりませんでした');
+          }
+        } catch (err) {
+          showToast('復元エラー: ' + (err && err.message ? err.message : String(err)));
+        } finally {
+          restoreFullDriveBtn.disabled = false;
+          restoreFullDriveBtn.textContent = origTxt;
+        }
+      });
+    }
+
+    // 📥 バックアップファイルから復元・機種変更引継ぎ（あしあとv2 2人分／v1／旧KakeiFlow／旧ペアカレ自動判別）
     const importFullBtn = document.getElementById('hubImportFullBackupBtn');
     const importFileInput = document.getElementById('hubImportBackupFileInput');
     if (importFullBtn && importFileInput) {
@@ -4486,64 +4652,13 @@
             showToast('⚠️ 有効なJSONバックアップファイルではありません');
             return;
           }
+          const ok = await showHubConfirm(
+            `「${file.name}」からバックアップを復元しますか？`,
+            '復元する'
+          );
+          if (!ok) return;
 
-          const restoredParts = [];
-
-          // パターン1：あしあと統合バックアップ（全データ一括復元）
-          if (parsed.format === 'ashiato_full_backup_v1') {
-            const targetOwner = (parsed.owner === 'saya' || parsed.owner === 'yuto')
-              ? parsed.owner
-              : getActiveOwnerKey();
-
-            if (parsed.hubConfig && typeof parsed.hubConfig === 'object') {
-              const mergedCfg = Object.assign({}, loadHubConfig(), parsed.hubConfig, { owner: targetOwner });
-              syncConfigToAllProdApps(mergedCfg);
-              restoredParts.push('共通＆GAS設定');
-            }
-            if (parsed.kakeiboStore && Array.isArray(parsed.kakeiboStore.accounts)) {
-              await writeKakeiStoreSafely(targetOwner, parsed.kakeiboStore);
-              restoredParts.push(`家計簿(${targetOwner === 'saya' ? 'さや' : 'ゆうと'})`);
-            }
-            if (parsed.kakeiboSettings && typeof parsed.kakeiboSettings === 'object') {
-              saveKakeiSettingsObj(parsed.kakeiboSettings, targetOwner);
-              restoredParts.push('予算設定');
-            }
-            if (parsed.paircalStore && typeof parsed.paircalStore === 'object') {
-              await savePaircalStore(parsed.paircalStore, { replaceAll: true });
-              restoredParts.push('ペアカレ');
-            }
-            if (parsed.paircalMetaLs && typeof parsed.paircalMetaLs === 'object') {
-              Object.entries(parsed.paircalMetaLs).forEach(([k, v]) => {
-                if (typeof v === 'string') safeSetLs(k, v);
-              });
-            }
-            if (parsed.splashMedia && typeof parsed.splashMedia === 'object') {
-              await saveSplashMedia(targetOwner, parsed.splashMedia.photos || [], parsed.splashMedia.message || DEFAULT_SPLASH_MSG);
-              restoredParts.push('起動時写真');
-            }
-          }
-          // パターン2：旧単独 KakeiFlow バックアップJSON
-          else if (
-            Array.isArray(parsed.accounts) ||
-            (parsed.store && Array.isArray(parsed.store.accounts))
-          ) {
-            const targetOwner = getActiveOwnerKey();
-            const kStoreObj = Array.isArray(parsed.accounts) ? parsed : parsed.store;
-            await writeKakeiStoreSafely(targetOwner, kStoreObj);
-            restoredParts.push(`家計簿(${targetOwner === 'saya' ? 'さや' : 'ゆうと'})`);
-            if (parsed.settings && typeof parsed.settings === 'object') {
-              saveKakeiSettingsObj(parsed.settings, targetOwner);
-              restoredParts.push('予算設定');
-            }
-          }
-          // パターン3：旧単独 ペアカレ（FutariCal）バックアップJSON
-          else if (parsed.events && (parsed.shifts || parsed.stamps || parsed.version)) {
-            await savePaircalStore(parsed, { replaceAll: true });
-            restoredParts.push('ペアカレ');
-          } else {
-            showToast('⚠️ 対応していないバックアップ形式です');
-            return;
-          }
+          const restoredParts = await applyFullAppBackupPayload(parsed, getActiveOwnerKey());
 
           if (restoredParts.length > 0) {
             modal.hidden = true;
@@ -4552,7 +4667,7 @@
             await refreshHomeDashboard(true, true);
             showToast(`✅ 復元完了：${restoredParts.join('・')}`);
           } else {
-            showToast('⚠️ 復元できるデータが含まれていませんでした');
+            showToast('⚠️ 対応していないバックアップ形式またはデータ空です');
           }
         } catch (err) {
           showToast('復元エラー: ' + err.message);
@@ -4601,22 +4716,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.4',
+        url: './gas/ashiato_main_gas.gs?v=8.4.5',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.4',
+        url: './gas/paircal_sync_gas.gs?v=8.4.5',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.4',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.5',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.4',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.5',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }
