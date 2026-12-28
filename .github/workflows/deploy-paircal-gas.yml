@@ -1,0 +1,120 @@
+name: Deploy PairCal Sync GAS (clasp)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'gas/paircal_sync_gas.gs'
+      - '.github/workflows/deploy-paircal-gas.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-paircal-gas
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Push & Redeploy paircal_sync_gas.gs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check required GitHub Secrets
+        id: check
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          PAIRCAL_GAS_SCRIPT_ID: ${{ secrets.PAIRCAL_GAS_SCRIPT_ID }}
+        run: |
+          missing=""
+          [ -z "$CLASPRC_JSON" ] && missing="$missing CLASPRC_JSON"
+          [ -z "$PAIRCAL_GAS_SCRIPT_ID" ] && missing="$missing PAIRCAL_GAS_SCRIPT_ID"
+          if [ -n "$missing" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipped PairCal GAS deploy because secrets are not configured yet:$missing"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        if: steps.check.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Prepare clasp workspace & credentials
+        if: steps.check.outputs.configured == 'true'
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          PAIRCAL_GAS_SCRIPT_ID: ${{ secrets.PAIRCAL_GAS_SCRIPT_ID }}
+        run: |
+          set -euo pipefail
+          rm -rf .paircal-gas-deploy
+          mkdir -p .paircal-gas-deploy
+          cp gas/paircal_sync_gas.gs .paircal-gas-deploy/Code.gs
+          cat > .paircal-gas-deploy/appsscript.json << 'EOF'
+          {
+            "timeZone": "Asia/Tokyo",
+            "dependencies": {
+              "enabledAdvancedServices": [
+                {
+                  "userSymbol": "Tasks",
+                  "version": "v1",
+                  "serviceId": "tasks"
+                },
+                {
+                  "userSymbol": "Calendar",
+                  "version": "v3",
+                  "serviceId": "calendar"
+                }
+              ]
+            },
+            "exceptionLogging": "STACKDRIVER",
+            "runtimeVersion": "V8",
+            "webapp": {
+              "executeAs": "USER_DEPLOYING",
+              "access": "ANYONE_ANONYMOUS"
+            }
+          }
+          EOF
+          node -e '
+            const fs = require("fs");
+            fs.writeFileSync(
+              ".paircal-gas-deploy/.clasp.json",
+              JSON.stringify({ scriptId: process.env.PAIRCAL_GAS_SCRIPT_ID.trim(), rootDir: "." }, null, 2)
+            );
+          '
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          chmod 600 "$HOME/.clasprc.json"
+
+      - name: Push to Apps Script and update PairCal Web App deployment
+        if: steps.check.outputs.configured == 'true'
+        working-directory: .paircal-gas-deploy
+        env:
+          PAIRCAL_GAS_DEPLOYMENT_ID: ${{ secrets.PAIRCAL_GAS_DEPLOYMENT_ID }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::7}"
+          MSG="$(git log -1 --pretty=%s 2>/dev/null || echo "Auto-deploy")"
+          npx --yes @google/clasp@2.4.2 push --force
+          echo "=== Existing deployments ==="
+          DEPLOY_LIST="$(npx --yes @google/clasp@2.4.2 deployments)"
+          echo "$DEPLOY_LIST"
+          echo "============================"
+          TARGET_ID="$(echo "${PAIRCAL_GAS_DEPLOYMENT_ID:-}" | sed -nE 's|.*/s/([^/]+)/.*|\1|p')"
+          if [ -z "$TARGET_ID" ]; then
+            TARGET_ID="$(echo "${PAIRCAL_GAS_DEPLOYMENT_ID:-}" | tr -d '[:space:]')"
+          fi
+          KNOWN_PAIRCAL_ID="AKfycbwx2LGNbsmqB1vJrCfvWXTj8CC4DAkioE4w9G19ccib7Xz9ss6QaSlCIt5gjJXX1Ohl"
+          if [ -z "$TARGET_ID" ] || ! echo "$DEPLOY_LIST" | grep -qF "${TARGET_ID}"; then
+            if echo "$DEPLOY_LIST" | grep -qF "${KNOWN_PAIRCAL_ID}"; then
+              TARGET_ID="${KNOWN_PAIRCAL_ID}"
+            else
+              echo "::error::PAIRCAL_GAS_DEPLOYMENT_ID was not found in the deployments list above."
+              exit 1
+            fi
+          fi
+          npx --yes @google/clasp@2.4.2 deploy \
+            --deploymentId "${TARGET_ID}" \
+            --description "Auto-deploy ${SHORT_SHA}: ${MSG}"

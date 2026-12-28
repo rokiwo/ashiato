@@ -81,11 +81,20 @@ jobs:
           DEPLOY_LIST="$(npx --yes @google/clasp@2.4.2 deployments)"
           echo "$DEPLOY_LIST"
           echo "============================"
-          if echo "$DEPLOY_LIST" | grep -qF "${GAS_DEPLOYMENT_ID}"; then
-            npx --yes @google/clasp@2.4.2 deploy \
-              --deploymentId "${GAS_DEPLOYMENT_ID}" \
-              --description "Auto-deploy ${SHORT_SHA}: ${MSG}"
-          else
-            echo "::error::GAS_DEPLOYMENT_ID was not found in the deployments list above."
-            exit 1
+          TARGET_ID="$(echo "${GAS_DEPLOYMENT_ID}" | sed -nE 's|.*/s/([^/]+)/.*|\1|p')"
+          if [ -z "$TARGET_ID" ]; then
+            TARGET_ID="$(echo "${GAS_DEPLOYMENT_ID}" | tr -d '[:space:]')"
           fi
+          KNOWN_MAIN_ID="AKfycbyY3xqAnhJdvk9gd8Tf1ZU36cp_764ChF9tW7ZGlg8jK5a6y8-9Ssi4EcfB5UfA_dfBCQ"
+          if ! echo "$DEPLOY_LIST" | grep -qF "${TARGET_ID}"; then
+            if echo "$DEPLOY_LIST" | grep -qF "${KNOWN_MAIN_ID}"; then
+              echo "::notice::Using verified main GAS deployment ID."
+              TARGET_ID="${KNOWN_MAIN_ID}"
+            else
+              echo "::error::GAS_DEPLOYMENT_ID was not found in the deployments list above."
+              exit 1
+            fi
+          fi
+          npx --yes @google/clasp@2.4.2 deploy \
+            --deploymentId "${TARGET_ID}" \
+            --description "Auto-deploy ${SHORT_SHA}: ${MSG}"
