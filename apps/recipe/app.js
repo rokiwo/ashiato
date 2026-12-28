@@ -672,8 +672,9 @@
     [/法蓮草|ほうれん草/g, 'ほうれんそう'],
     [/じゃが芋|馬鈴薯/g, 'じゃがいも'],
     [/さつま芋|薩摩芋/g, 'さつまいも'],
-    [/長葱|白ねぎ|白葱|ながねぎ|長ねぎ|刻みねぎ|きざみねぎ/g, 'ねぎ'],
-    [/万能ねぎ|青ねぎ|小葱|小ねぎ/g, 'ねぎ'],
+    [/長葱|白ねぎ|白葱|ながねぎ|長ねぎ/g, '長ねぎ'],
+    [/刻み葱|刻みねぎ|きざみねぎ|かっとねぎ|カットねぎ/g, '刻みねぎ'],
+    [/万能ねぎ|万能葱|青ねぎ|青葱|小葱|小ねぎ|細ねぎ/g, '小ねぎ'],
     [/木綿豆腐|絹ごし豆腐|絹豆腐|とうふ|豆腐/g, '豆腐'],
     [/たまご|玉子|卵黄|卵白|ゆで卵|溶き卵|生卵/g, '卵'],
     [/料理酒|清酒/g, '酒'],
@@ -702,6 +703,65 @@
     return String(str || '').replace(/[\u30A1-\u30F6]/g, ch =>
       String.fromCharCode(ch.charCodeAt(0) - 0x60)
     );
+  }
+
+  /**
+   * マスタ重複判定用の純粋な表記ゆれ正規化（ひらがな・カタカナ・漢字違いのみ統一し、種類・形状違いはすべて別マスタとして扱う）
+   */
+  function normalizeMasterKey(raw) {
+    const base = String(raw || '')
+      .replace(/^\s*(?:🛒|🛍️?|✅|☑️)\s*/g, '')
+      .replace(/(?:🛒|🛍️?|\uFE0F)/g, '')
+      .toLowerCase()
+      .replace(/[\s\u3000]+/g, '')
+      .replace(/[（(][^）)]*[）)]/g, '')
+      .replace(/[・、,／/!！?？「」『』【】\[\]]/g, '')
+      .trim();
+    return katakanaToHiragana(base)
+      .replace(/玉葱|玉ねぎ/g, 'たまねぎ')
+      .replace(/塩昆布|塩こんぶ/g, 'しおこんぶ')
+      .replace(/醤油|しょう油/g, 'しょうゆ')
+      .replace(/味噌/g, 'みそ')
+      .replace(/胡椒/g, 'こしょう')
+      .replace(/胡麻油|ごま油/g, 'ごまあぶら')
+      .replace(/胡麻/g, 'ごま')
+      .replace(/砂糖/g, 'さとう')
+      .replace(/塩/g, 'しお')
+      .replace(/酢/g, 'す')
+      .replace(/小麦粉/g, 'こむぎこ')
+      .replace(/片栗粉|かたくり粉/g, 'かたくりこ')
+      .replace(/麺つゆ/g, 'めんつゆ')
+      .replace(/ぽん酢|ポン酢/g, 'ぽんず')
+      .replace(/大蒜/g, 'にんにく')
+      .replace(/生姜/g, 'しょうが')
+      .replace(/人参/g, 'にんじん')
+      .replace(/大根/g, 'だいこん')
+      .replace(/白菜/g, 'はくさい')
+      .replace(/胡瓜/g, 'きゅうり')
+      .replace(/茄子/g, 'なす')
+      .replace(/南瓜/g, 'かぼちゃ')
+      .replace(/牛蒡/g, 'ごぼう')
+      .replace(/蓮根/g, 'れんこん')
+      .replace(/長いも|長芋/g, 'ながいも')
+      .replace(/法蓮草|ほうれん草/g, 'ほうれんそう')
+      .replace(/じゃが芋/g, 'じゃがいも')
+      .replace(/さつま芋/g, 'さつまいも')
+      .replace(/長葱|長ねぎ/g, 'ながねぎ')
+      .replace(/白葱|白ねぎ/g, 'しろねぎ')
+      .replace(/青葱|青ねぎ/g, 'あおねぎ')
+      .replace(/小葱|小ねぎ/g, 'こねぎ')
+      .replace(/刻み葱|刻みねぎ/g, 'きざみねぎ')
+      .replace(/万能葱|万能ねぎ/g, 'ばんのうねぎ')
+      .replace(/細葱|細ねぎ/g, 'ほそねぎ')
+      .replace(/葱/g, 'ねぎ')
+      .replace(/木綿/g, 'もめん')
+      .replace(/絹/g, 'きぬ')
+      .replace(/豆腐/g, 'とうふ')
+      .replace(/玉子|卵/g, 'たまご')
+      .replace(/味醂/g, 'みりん')
+      .replace(/鶏(?=もも|むね|ささみ|ひき)/g, 'とり')
+      .replace(/豚(?=こま|ばら|ろーす|ひき|かた)/g, 'ぶた')
+      .replace(/合い挽き|合挽き|合いびき|合びき/g, 'あいびき');
   }
 
   function canonicalizeIngredientText(norm) {
@@ -791,8 +851,19 @@
 
   function isFalseFoodSubstringMatch(a, b) {
     if (!a || !b || a === b) return false;
+    const negiGroup = (s) => {
+      if (s.includes('たまねぎ')) return 'onion';
+      if (s.includes('刻みねぎ') || s.includes('きざみねぎ') || s.includes('かっとねぎ')) return 'kizami';
+      if (s.includes('長ねぎ') || s.includes('ながねぎ') || s.includes('白ねぎ') || s.includes('しろねぎ')) return 'naga';
+      if (s.includes('小ねぎ') || s.includes('こねぎ') || s.includes('青ねぎ') || s.includes('あおねぎ') || s.includes('万能ねぎ') || s.includes('ばんのうねぎ') || s.includes('細ねぎ')) return 'ko';
+      if (s === 'ねぎ') return 'plain';
+      return '';
+    };
+    const g1 = negiGroup(a);
+    const g2 = negiGroup(b);
+    if (g1 && g2 && g1 !== g2) return true;
     const check = (x, y) => {
-      if (x.includes('たまねぎ') && (y === 'ねぎ' || y === 'ながねぎ' || y === 'あおねぎ' || y === 'しろねぎ' || y === 'こねぎ')) return true;
+      if (x.includes('たまねぎ') && (y === 'ねぎ' || y === 'ながねぎ' || y === '長ねぎ' || y === 'あおねぎ' || y === 'しろねぎ' || y === 'こねぎ' || y === '小ねぎ' || y === 'きざみねぎ' || y === '刻みねぎ')) return true;
       if ((x.includes('あおのり') || x.includes('青のり')) && y === 'のり') return true;
       if ((x.includes('なまはむ') || x.includes('生はむ')) && y === 'はむ') return true;
       if (x.includes('ごまあぶら') && (y === 'ごま' || y === 'あぶら' || y === '油')) return true;
@@ -1104,7 +1175,7 @@
       // 送信中の新規マスタ（TMP_）が同期で消えないように保護
       const inFlightTempItems = (state.inventory || []).filter(item =>
         String(item.id || '').startsWith('TMP_') &&
-        !serverInventory.some(s => normalizeText(s.name) === normalizeText(item.name))
+        !serverInventory.some(s => normalizeMasterKey(s.name) === normalizeMasterKey(item.name))
       );
       // 未送信バッチ変更がある食材はローカル状態を優先して消失を防ぐ
       const mergedInv = pendingStockUpdates.size > 0
@@ -1701,11 +1772,11 @@
     const seenNorm = new Set();
 
     entries.forEach(entry => {
-      const norm = normalizeText(entry.name);
+      const norm = normalizeMasterKey(entry.name);
       if (!norm || seenNorm.has(norm)) return;
       seenNorm.add(norm);
 
-      const existing = state.inventory.find(i => normalizeText(i.name) === norm);
+      const existing = state.inventory.find(i => normalizeMasterKey(i.name) === norm);
       if (existing) {
         if (!existing.inStock) {
           existing.inStock = true;
@@ -1746,7 +1817,7 @@
       const returnedItems = (resp && resp.result && Array.isArray(resp.result.items)) ? resp.result.items : [];
       const dupIdsToSetInStock = [];
       toCreate.forEach(c => {
-        const matchedServer = returnedItems.find(it => normalizeText(it.name) === normalizeText(c.name));
+        const matchedServer = returnedItems.find(it => normalizeMasterKey(it.name) === normalizeMasterKey(c.name));
         if (matchedServer) {
           const idx = state.inventory.findIndex(i => i.id === c.tempId);
           if (idx !== -1) {
@@ -1789,7 +1860,7 @@
     const cleanName = String(name || '').trim();
     if (!cleanName) return;
 
-    const existing = state.inventory.find(i => normalizeText(i.name) === normalizeText(cleanName));
+    const existing = state.inventory.find(i => normalizeMasterKey(i.name) === normalizeMasterKey(cleanName));
     if (existing) {
       if (!existing.inStock) {
         existing.inStock = true;
@@ -2858,8 +2929,8 @@
     }
     if (cleanName === target.name) return true;
 
-    const normNew = normalizeText(cleanName);
-    const duplicate = state.inventory.find(i => i.id !== ingredientId && normalizeText(i.name) === normNew);
+    const normNew = normalizeMasterKey(cleanName);
+    const duplicate = state.inventory.find(i => i.id !== ingredientId && normalizeMasterKey(i.name) === normNew);
     if (duplicate) {
       showToast(`「${cleanName}」はすでに別のマスタに登録されています`);
       return false;
@@ -2867,8 +2938,10 @@
 
     const prevName = target.name;
     const prevAliases = Array.isArray(target.aliases) ? target.aliases.slice() : [];
-    const nextAliases = prevAliases.filter(a => normalizeText(a) !== normNew);
-    if (prevName && normalizeText(prevName) !== normNew && !nextAliases.some(a => normalizeText(a) === normalizeText(prevName))) {
+    const nextAliases = prevAliases.filter(a => normalizeMasterKey(a) !== normNew);
+    const normOld = normalizeMasterKey(prevName);
+    const isSpecializedFromGeneric = normOld && normNew.length > normOld.length && normNew.includes(normOld);
+    if (prevName && normOld && normOld !== normNew && !isSpecializedFromGeneric && !nextAliases.some(a => normalizeMasterKey(a) === normOld)) {
       nextAliases.push(prevName);
     }
 

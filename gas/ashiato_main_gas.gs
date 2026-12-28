@@ -464,7 +464,7 @@ function addMasterItem_(rawName, rawCategory, rawAliases, initialInStock) {
 
     const mLast = masterSheet.getLastRow();
     const existingRows = mLast >= 2 ? masterSheet.getRange(2, 1, mLast - 1, 4).getValues() : [];
-    const normNew = normalizeText_(name);
+    const normNew = normalizeMasterKey_(name);
 
     let maxNum = 0;
     for (let i = 0; i < existingRows.length; i++) {
@@ -472,7 +472,7 @@ function addMasterItem_(rawName, rawCategory, rawAliases, initialInStock) {
       const exName = String(existingRows[i][1] || '').trim();
       const m = id.match(/^ING(\d+)$/i);
       if (m) maxNum = Math.max(maxNum, Number(m[1]));
-      if (normalizeText_(exName) === normNew) {
+      if (normalizeMasterKey_(exName) === normNew) {
         // 既存マスタに既に存在する場合でも、initialInStock !== false なら在庫を確実に「あり」へ更新する
         const wantStatus = initialInStock === false ? STOCK_STATUS.OUT_OF_STOCK : STOCK_STATUS.IN_STOCK;
         const nowDup = nowIso_();
@@ -576,7 +576,7 @@ function bulkAddMasterItems_(rawItems) {
           aliases: String(existingRows[i][3] || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean)
         };
         if (id) existingById[id] = exObj;
-        if (exName) existingByNorm[normalizeText_(exName)] = exObj;
+        if (exName) existingByNorm[normalizeMasterKey_(exName)] = exObj;
       }
     }
 
@@ -592,10 +592,10 @@ function bulkAddMasterItems_(rawItems) {
     function maybeLearnAlias_(targetObj, rawAlias) {
       const alias = String(rawAlias || '').trim();
       if (!targetObj || typeof targetObj.rowIdx !== 'number' || !alias || alias.length < 2) return;
-      const normA = normalizeText_(alias);
-      if (!normA || normalizeText_(targetObj.name) === normA) return;
+      const normA = normalizeMasterKey_(alias);
+      if (!normA || normalizeMasterKey_(targetObj.name) === normA) return;
       const list = Array.isArray(targetObj.aliases) ? targetObj.aliases : [];
-      if (list.some(function (a) { return normalizeText_(a) === normA; })) return;
+      if (list.some(function (a) { return normalizeMasterKey_(a) === normA; })) return;
       list.push(alias);
       targetObj.aliases = list;
       existingRows[targetObj.rowIdx][3] = list.join(',');
@@ -633,7 +633,7 @@ function bulkAddMasterItems_(rawItems) {
       }
 
       if (!name) return;
-      const norm = normalizeText_(name);
+      const norm = normalizeMasterKey_(name);
 
       if (existingByNorm[norm]) {
         const dupItem = existingByNorm[norm];
@@ -822,7 +822,7 @@ function updateMasterName_(ingredientId, newName) {
       throw new Error('食材マスタが見つかりません。');
     }
     const vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, 4).getValues();
-    const normNew = normalizeText_(name);
+    const normNew = normalizeMasterKey_(name);
     let targetIdx = -1;
 
     for (let i = 0; i < vals.length; i++) {
@@ -830,7 +830,7 @@ function updateMasterName_(ingredientId, newName) {
       const rowName = String(vals[i][1] || '').trim();
       if (rowId === id) {
         targetIdx = i;
-      } else if (rowName && normalizeText_(rowName) === normNew) {
+      } else if (rowName && normalizeMasterKey_(rowName) === normNew) {
         throw new Error('「' + name + '」はすでに別の食材マスタに登録されています。');
       }
     }
@@ -845,11 +845,15 @@ function updateMasterName_(ingredientId, newName) {
       ? existingRaw.split(',').map(function (s) { return s.trim(); }).filter(Boolean)
       : [];
 
-    const nextAliases = aliasList.filter(function (a) { return normalizeText_(a) !== normNew; });
-    if (oldName && normalizeText_(oldName) !== normNew) {
-      const normOld = normalizeText_(oldName);
-      if (!nextAliases.some(function (a) { return normalizeText_(a) === normOld; })) {
-        nextAliases.push(oldName);
+    const nextAliases = aliasList.filter(function (a) { return normalizeMasterKey_(a) !== normNew; });
+    if (oldName) {
+      const normOld = normalizeMasterKey_(oldName);
+      // 「ねぎ」→「長ネギ」「豆腐」→「木綿豆腐」など広い名前を具体化した場合、旧名称が別マスタと混ざるのを防ぐため自動追記しない
+      const isSpecializedFromGeneric = normOld && normNew.length > normOld.length && normNew.indexOf(normOld) !== -1;
+      if (normOld && normOld !== normNew && !isSpecializedFromGeneric) {
+        if (!nextAliases.some(function (a) { return normalizeMasterKey_(a) === normOld; })) {
+          nextAliases.push(oldName);
+        }
       }
     }
 
@@ -868,6 +872,66 @@ function updateMasterName_(ingredientId, newName) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * マスタ重複判定用の純粋な表記ゆれ正規化（ひらがな・カタカナ・漢字違いのみ統一し、種類・形状違いはすべて別マスタとして扱う）
+ */
+function normalizeMasterKey_(raw) {
+  const base = String(raw || '')
+    .toLowerCase()
+    .replace(/[\s\u3000]+/g, '')
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/[・、,／/!！?？「」『』【】\[\]]/g, '')
+    .trim();
+  const hira = base.replace(/[\u30A1-\u30F6]/g, function (ch) {
+    return String.fromCharCode(ch.charCodeAt(0) - 0x60);
+  });
+  return hira
+    .replace(/玉葱|玉ねぎ/g, 'たまねぎ')
+    .replace(/塩昆布|塩こんぶ/g, 'しおこんぶ')
+    .replace(/醤油|しょう油/g, 'しょうゆ')
+    .replace(/味噌/g, 'みそ')
+    .replace(/胡椒/g, 'こしょう')
+    .replace(/胡麻油|ごま油/g, 'ごまあぶら')
+    .replace(/胡麻/g, 'ごま')
+    .replace(/砂糖/g, 'さとう')
+    .replace(/塩/g, 'しお')
+    .replace(/酢/g, 'す')
+    .replace(/小麦粉/g, 'こむぎこ')
+    .replace(/片栗粉|かたくり粉/g, 'かたくりこ')
+    .replace(/麺つゆ/g, 'めんつゆ')
+    .replace(/ぽん酢|ポン酢/g, 'ぽんず')
+    .replace(/大蒜/g, 'にんにく')
+    .replace(/生姜/g, 'しょうが')
+    .replace(/人参/g, 'にんじん')
+    .replace(/大根/g, 'だいこん')
+    .replace(/白菜/g, 'はくさい')
+    .replace(/胡瓜/g, 'きゅうり')
+    .replace(/茄子/g, 'なす')
+    .replace(/南瓜/g, 'かぼちゃ')
+    .replace(/牛蒡/g, 'ごぼう')
+    .replace(/蓮根/g, 'れんこん')
+    .replace(/長いも|長芋/g, 'ながいも')
+    .replace(/法蓮草|ほうれん草/g, 'ほうれんそう')
+    .replace(/じゃが芋/g, 'じゃがいも')
+    .replace(/さつま芋/g, 'さつまいも')
+    .replace(/長葱|長ねぎ/g, 'ながねぎ')
+    .replace(/白葱|白ねぎ/g, 'しろねぎ')
+    .replace(/青葱|青ねぎ/g, 'あおねぎ')
+    .replace(/小葱|小ねぎ/g, 'こねぎ')
+    .replace(/刻み葱|刻みねぎ/g, 'きざみねぎ')
+    .replace(/万能葱|万能ねぎ/g, 'ばんのうねぎ')
+    .replace(/細葱|細ねぎ/g, 'ほそねぎ')
+    .replace(/葱/g, 'ねぎ')
+    .replace(/木綿/g, 'もめん')
+    .replace(/絹/g, 'きぬ')
+    .replace(/豆腐/g, 'とうふ')
+    .replace(/玉子|卵/g, 'たまご')
+    .replace(/味醂/g, 'みりん')
+    .replace(/鶏(?=もも|むね|ささみ|ひき)/g, 'とり')
+    .replace(/豚(?=こま|ばら|ろーす|ひき|かた)/g, 'ぶた')
+    .replace(/合い挽き|合挽き|合いびき|合びき/g, 'あいびき');
 }
 
 /**
@@ -906,7 +970,8 @@ const GAS_INGREDIENT_SYNONYMS = [
   [/じゃが芋|馬鈴薯/g, 'じゃがいも'],
   [/さつま芋|薩摩芋/g, 'さつまいも'],
   [/長葱|白ねぎ|白葱|ながねぎ|長ねぎ/g, '長ねぎ'],
-  [/万能ねぎ|青ねぎ|小葱|小ねぎ/g, '小ねぎ'],
+  [/刻み葱|刻みねぎ|きざみねぎ|かっとねぎ|カットねぎ/g, '刻みねぎ'],
+  [/万能ねぎ|万能葱|青ねぎ|青葱|小葱|小ねぎ|細ねぎ/g, '小ねぎ'],
   [/木綿豆腐|絹ごし豆腐|絹豆腐|とうふ|豆腐/g, '豆腐'],
   [/たまご|玉子/g, '卵'],
   [/料理酒|清酒/g, '酒'],
@@ -1102,8 +1167,20 @@ function canonicalizeFoodNorm_(norm) {
 function isFalseFoodSubstringMatch_(targetCanon, kwCanon) {
   if (!targetCanon || !kwCanon || targetCanon === kwCanon) return false;
   // 玉ねぎ系 ↔ ねぎ系 は完全に別食材
-  if (targetCanon.indexOf('たまねぎ') !== -1 && (kwCanon === 'ねぎ' || kwCanon === 'ながねぎ' || kwCanon === 'あおねぎ' || kwCanon === 'しろねぎ' || kwCanon === 'こねぎ')) return true;
+  if (targetCanon.indexOf('たまねぎ') !== -1 && (kwCanon === 'ねぎ' || kwCanon === 'ながねぎ' || kwCanon === '長ねぎ' || kwCanon === 'あおねぎ' || kwCanon === 'しろねぎ' || kwCanon === 'こねぎ' || kwCanon === '小ねぎ' || kwCanon === 'きざみねぎ' || kwCanon === '刻みねぎ')) return true;
   if (kwCanon.indexOf('たまねぎ') !== -1 && targetCanon === 'ねぎ') return true;
+  // 長ねぎ系 ↔ 刻みねぎ系 ↔ 小ねぎ系 ↔ 単体ねぎ の誤一致を防止
+  const negiGroup_ = function (s) {
+    if (s.indexOf('たまねぎ') !== -1) return 'onion';
+    if (s.indexOf('刻みねぎ') !== -1 || s.indexOf('きざみねぎ') !== -1 || s.indexOf('かっとねぎ') !== -1) return 'kizami';
+    if (s.indexOf('長ねぎ') !== -1 || s.indexOf('ながねぎ') !== -1 || s.indexOf('白ねぎ') !== -1 || s.indexOf('しろねぎ') !== -1) return 'naga';
+    if (s.indexOf('小ねぎ') !== -1 || s.indexOf('こねぎ') !== -1 || s.indexOf('青ねぎ') !== -1 || s.indexOf('あおねぎ') !== -1 || s.indexOf('万能ねぎ') !== -1 || s.indexOf('ばんのうねぎ') !== -1 || s.indexOf('細ねぎ') !== -1) return 'ko';
+    if (s === 'ねぎ') return 'plain';
+    return '';
+  };
+  const g1 = negiGroup_(targetCanon);
+  const g2 = negiGroup_(kwCanon);
+  if (g1 && g2 && g1 !== g2) return true;
   // 青のり ↔ のり / 生ハム ↔ ハム
   if ((targetCanon.indexOf('あおのり') !== -1 || targetCanon.indexOf('青のり') !== -1) && kwCanon === 'のり') return true;
   if ((targetCanon.indexOf('なまはむ') !== -1 || targetCanon.indexOf('生はむ') !== -1) && kwCanon === 'はむ') return true;
@@ -3613,7 +3690,7 @@ function analyzeReceiptsBatch_(rawImages, rawOwner) {
     '【冷蔵庫在庫用データ (fridgeItems) の厳守ルール】',
     '・冷蔵庫やキッチンで在庫管理する【食材・調味料のみ】を抽出する。',
     '・日用品、衣類、レジ袋、総菜、弁当、お菓子、スイーツ、アイス、飲料、お酒、値引き行は絶対に除外する。',
-    '・既存食材マスタに一致する食材があれば existingId にIDを入れ、なければ "" にする（肉の部位違いは別食材として扱う）。',
+    '・既存食材マスタに一致する食材があれば existingId にIDを入れ、なければ "" にする（肉の部位違いや、長ねぎ・刻みねぎ・小ねぎ、木綿豆腐・絹ごし豆腐、薄力粉・強力粉、白ごま・黒ごま・すりごまなど種類や形状が違う食材は別食材として扱う）。',
     '・name は量や特売表記を除いた綺麗な標準名（例: 豚こま肉、牛乳、玉ねぎ）。',
     '・quantity は購入数量の目安（例: "1パック", "2本", "1袋"、不明なら "1"）。',
     '・category は必ず ' + JSON.stringify(VALID_MASTER_CATEGORIES) + ' の9種類から正確に1つ選ぶこと（迷った時に「肉」へ入れないこと！）：',
