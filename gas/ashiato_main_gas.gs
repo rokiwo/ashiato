@@ -559,6 +559,7 @@ function bulkAddMasterItems_(rawItems) {
     const mLast = masterSheet.getLastRow();
     const existingRows = mLast >= 2 ? masterSheet.getRange(2, 1, mLast - 1, 4).getValues() : [];
     const existingByNorm = {};
+    const existingById = {};
     let maxNum = 0;
 
     for (let i = 0; i < existingRows.length; i++) {
@@ -566,13 +567,16 @@ function bulkAddMasterItems_(rawItems) {
       const exName = String(existingRows[i][1] || '').trim();
       const m = id.match(/^ING(\d+)$/i);
       if (m) maxNum = Math.max(maxNum, Number(m[1]));
-      if (exName) {
-        existingByNorm[normalizeText_(exName)] = {
+      if (id || exName) {
+        const exObj = {
+          rowIdx: i,
           id: id,
           name: exName,
           category: String(existingRows[i][2] || '野菜').trim(),
           aliases: String(existingRows[i][3] || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean)
         };
+        if (id) existingById[id] = exObj;
+        if (exName) existingByNorm[normalizeText_(exName)] = exObj;
       }
     }
 
@@ -583,13 +587,52 @@ function bulkAddMasterItems_(rawItems) {
     const duplicates = [];
     const resultItems = [];
     const dupIdsToMarkInStock = {};
+    let existingAliasesChanged = false;
+
+    function maybeLearnAlias_(targetObj, rawAlias) {
+      const alias = String(rawAlias || '').trim();
+      if (!targetObj || typeof targetObj.rowIdx !== 'number' || !alias || alias.length < 2) return;
+      const normA = normalizeText_(alias);
+      if (!normA || normalizeText_(targetObj.name) === normA) return;
+      const list = Array.isArray(targetObj.aliases) ? targetObj.aliases : [];
+      if (list.some(function (a) { return normalizeText_(a) === normA; })) return;
+      list.push(alias);
+      targetObj.aliases = list;
+      existingRows[targetObj.rowIdx][3] = list.join(',');
+      existingAliasesChanged = true;
+    }
 
     list.forEach(function (entry) {
+      const isNewExplicit = Boolean(entry && entry.isNew);
+      const explicitId = isNewExplicit ? '' : String((entry && entry.existingId) || '').trim();
       const name = String((entry && entry.name) || '').trim();
-      if (!name) return;
+      if (!explicitId && !name) return;
       const category = String((entry && entry.category) || '野菜').trim() || '野菜';
       const aliases = String((entry && entry.aliases) || '').trim();
       const status = (entry && entry.inStock === false) ? STOCK_STATUS.OUT_OF_STOCK : STOCK_STATUS.IN_STOCK;
+
+      // 1. ユーザーが明示指定（またはAI紐づけ）した既存マスタIDを最優先で一致させる
+      if (explicitId && existingById[explicitId]) {
+        const dupItem = existingById[explicitId];
+        if (status === STOCK_STATUS.IN_STOCK && dupItem.id) {
+          dupIdsToMarkInStock[dupItem.id] = true;
+        }
+        maybeLearnAlias_(dupItem, aliases);
+        const dupRes = {
+          id: dupItem.id,
+          name: dupItem.name,
+          category: dupItem.category,
+          aliases: dupItem.aliases || [],
+          status: status,
+          inStock: status === STOCK_STATUS.IN_STOCK,
+          updatedAt: now
+        };
+        duplicates.push(dupRes);
+        resultItems.push(dupRes);
+        return;
+      }
+
+      if (!name) return;
       const norm = normalizeText_(name);
 
       if (existingByNorm[norm]) {
@@ -597,6 +640,7 @@ function bulkAddMasterItems_(rawItems) {
         if (status === STOCK_STATUS.IN_STOCK && dupItem.id) {
           dupIdsToMarkInStock[dupItem.id] = true;
         }
+        maybeLearnAlias_(dupItem, aliases);
         const dupRes = {
           id: dupItem.id,
           name: dupItem.name,
@@ -625,6 +669,7 @@ function bulkAddMasterItems_(rawItems) {
         inStock: status === STOCK_STATUS.IN_STOCK,
         updatedAt: now
       };
+      existingById[newId] = createdObj;
       existingByNorm[norm] = createdObj;
       added.push(createdObj);
       resultItems.push(createdObj);
@@ -659,13 +704,17 @@ function bulkAddMasterItems_(rawItems) {
       });
     }
 
+    if (existingAliasesChanged && existingRows.length > 0) {
+      const aliasColVals = existingRows.map(function (r) { return [r[3]]; });
+      masterSheet.getRange(2, 4, aliasColVals.length, 1).setValues(aliasColVals);
+    }
     if (newMasterRows.length > 0) {
       masterSheet.getRange(masterSheet.getLastRow() + 1, 1, newMasterRows.length, 4).setValues(newMasterRows);
     }
     if (newInvRows.length > 0) {
       invSheet.getRange(invSheet.getLastRow() + 1, 1, newInvRows.length, 3).setValues(newInvRows);
     }
-    if (newMasterRows.length > 0 || newInvRows.length > 0 || dupIdKeys.length > 0) {
+    if (existingAliasesChanged || newMasterRows.length > 0 || newInvRows.length > 0 || dupIdKeys.length > 0) {
       SpreadsheetApp.flush();
       invalidateRequestMasterCache_();
     }
@@ -748,6 +797,74 @@ function updateMasterCategory_(ingredientId, newCategory) {
       };
     }
     throw new Error('指定された食材IDが見つかりません: ' + id);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 既存食材マスタの標準名を変更する（旧名称は表記ゆれキーワードへ自動保持し、在庫ID参照は維持）
+ */
+function updateMasterName_(ingredientId, newName) {
+  const id = String(ingredientId || '').trim();
+  const name = String(newName || '').trim().slice(0, 40);
+  if (!id) throw new Error('ingredientId が必要です。');
+  if (!name) throw new Error('新しい食材名を入力してください。');
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(8000)) {
+    throw new Error('別の更新処理が実行中です。数秒後にもう一度お試しください。');
+  }
+  try {
+    const ss = getOrCreateSpreadsheet_();
+    const sheet = ss.getSheetByName(SHEET_NAMES.MASTER);
+    if (!sheet || sheet.getLastRow() < 2) {
+      throw new Error('食材マスタが見つかりません。');
+    }
+    const vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, 4).getValues();
+    const normNew = normalizeText_(name);
+    let targetIdx = -1;
+
+    for (let i = 0; i < vals.length; i++) {
+      const rowId = String(vals[i][0] || '').trim();
+      const rowName = String(vals[i][1] || '').trim();
+      if (rowId === id) {
+        targetIdx = i;
+      } else if (rowName && normalizeText_(rowName) === normNew) {
+        throw new Error('「' + name + '」はすでに別の食材マスタに登録されています。');
+      }
+    }
+    if (targetIdx === -1) {
+      throw new Error('指定された食材IDが見つかりません: ' + id);
+    }
+
+    const oldName = String(vals[targetIdx][1] || '').trim();
+    const cat = String(vals[targetIdx][2] || '').trim();
+    const existingRaw = String(vals[targetIdx][3] || '').trim();
+    const aliasList = existingRaw
+      ? existingRaw.split(',').map(function (s) { return s.trim(); }).filter(Boolean)
+      : [];
+
+    const nextAliases = aliasList.filter(function (a) { return normalizeText_(a) !== normNew; });
+    if (oldName && normalizeText_(oldName) !== normNew) {
+      const normOld = normalizeText_(oldName);
+      if (!nextAliases.some(function (a) { return normalizeText_(a) === normOld; })) {
+        nextAliases.push(oldName);
+      }
+    }
+
+    sheet.getRange(targetIdx + 2, 2).setValue(name);
+    sheet.getRange(targetIdx + 2, 4).setValue(nextAliases.join(','));
+    SpreadsheetApp.flush();
+    invalidateRequestMasterCache_();
+
+    return {
+      ingredientId: id,
+      oldName: oldName,
+      name: name,
+      category: cat,
+      aliases: nextAliases
+    };
   } finally {
     lock.releaseLock();
   }
@@ -3820,7 +3937,10 @@ function listReceiptBatches_(rawOwner) {
   return {
     batches: batches,
     openTasks: openTasks,
-    masterCount: masters.length
+    masterCount: masters.length,
+    masters: masters.map(function (m) {
+      return { id: m.id, name: m.name, category: m.category };
+    })
   };
 }
 
@@ -4014,9 +4134,13 @@ function commitReceiptBatch_(batchId, editedData, rawOwner) {
     receipts.forEach(function (rcpt) {
       (Array.isArray(rcpt.fridgeItems) ? rcpt.fridgeItems : []).forEach(function (fi) {
         if (!fi || fi.enabled === false) return;
+        const isNewFlag = Boolean(fi.isNew);
+        const explicitId = isNewFlag ? '' : String(fi.existingId || '').trim();
         const nm = String(fi.name || '').trim();
-        if (!nm) return;
+        if (!explicitId && !nm) return;
         submittedFridgeEntries.push({
+          existingId: explicitId,
+          isNew: isNewFlag,
           name: nm,
           category: String(fi.category || '').trim() || '野菜',
           aliases: String(fi.receiptText || '').trim(),
@@ -4379,6 +4503,7 @@ function listFridgeReviewBatches_() {
           if (!fi || !fi.name) return;
           mergedFridgeItems.push({
             existingId: fi.existingId || '',
+            isNew: typeof fi.isNew === 'boolean' ? fi.isNew : !fi.existingId,
             name: fi.name,
             category: fi.category || '野菜',
             quantity: fi.quantity || '1',
@@ -4410,7 +4535,13 @@ function listFridgeReviewBatches_() {
     ? taskData.items.map(function (t) { return { id: t.id, title: stripTaskActionSuffix_(t.title) }; })
     : [];
 
-  return { batches: batches, openTasks: openTasks };
+  return {
+    batches: batches,
+    openTasks: openTasks,
+    masters: masters.map(function (m) {
+      return { id: m.id, name: m.name, category: m.category };
+    })
+  };
 }
 
 /**
@@ -4440,10 +4571,17 @@ function commitFridgeReview_(batchId, fridgeItems, matchedTasks) {
 
     let fridgeCount = 0;
     const revEntries = (Array.isArray(fridgeItems) ? fridgeItems : [])
-      .filter(function (fi) { return fi && fi.enabled !== false && String(fi.name || '').trim(); })
+      .filter(function (fi) {
+        if (!fi || fi.enabled === false) return false;
+        const explicitId = fi.isNew ? '' : String(fi.existingId || '').trim();
+        return Boolean(explicitId || String(fi.name || '').trim());
+      })
       .map(function (fi) {
+        const isNewFlag = Boolean(fi.isNew);
         return {
-          name: String(fi.name).trim(),
+          existingId: isNewFlag ? '' : String(fi.existingId || '').trim(),
+          isNew: isNewFlag,
+          name: String(fi.name || '').trim(),
           category: String(fi.category || '').trim() || '野菜',
           aliases: String(fi.receiptText || '').trim(),
           inStock: true
@@ -5115,6 +5253,16 @@ function handlePostAction_(body) {
   // 11c. 既存食材のカテゴリを変更（間違って登録された食材の割り振り直し用）
   if (action === 'updateMasterCategory') {
     const res = updateMasterCategory_(body.ingredientId || '', body.category || '');
+    return {
+      status: 'ok',
+      version: APP_VERSION,
+      result: res
+    };
+  }
+
+  // 11d. 既存食材マスタの標準名を変更
+  if (action === 'updateMasterName') {
+    const res = updateMasterName_(body.ingredientId || '', body.name || '');
     return {
       status: 'ok',
       version: APP_VERSION,

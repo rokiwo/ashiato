@@ -86,6 +86,7 @@
     selectedFiles: [],
     batches: [],
     openTasks: [],
+    fridgeMasters: [],
     paymentAccounts: FALLBACK_PAYMENT_ACCOUNTS.slice(),
     kakeiboCategories: KAKEIBO_CATEGORIES.slice(),
     activeBatch: null,
@@ -94,6 +95,69 @@
     isCommitting: false,
     view: 'home' // 'home' | 'review'
   };
+
+  function loadCachedFridgeMasters() {
+    const keys = [
+      'oishikattaFridge.cache.v1',
+      'TEST_oishikattaFridge.cache.v1',
+      'ashiato_fridge_inv_cache_v1'
+    ];
+    for (const k of keys) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        const arr = Array.isArray(parsed)
+          ? parsed
+          : (parsed && Array.isArray(parsed.inventory) ? parsed.inventory : []);
+        const cleaned = arr
+          .filter((m) => m && m.id && m.name && !String(m.id).startsWith('TMP_'))
+          .map((m) => ({
+            id: String(m.id).trim(),
+            name: String(m.name).trim(),
+            category: normalizeFridgeCategory(m.category, m.name)
+          }));
+        if (cleaned.length > 0) return cleaned;
+      } catch (ignore) {}
+    }
+    return [];
+  }
+
+  function buildMasterSelectOptionsHtml(selectedExistingId, fallbackName, fallbackCat) {
+    const selId = String(selectedExistingId || '').trim();
+    const masters = Array.isArray(state.fridgeMasters) ? state.fridgeMasters : [];
+    const grouped = new Map();
+    let hasSelected = false;
+
+    masters.forEach((m) => {
+      if (!m || !m.id || !m.name) return;
+      if (selId && m.id === selId) hasSelected = true;
+      const cat = String(m.category || '野菜').trim() || '野菜';
+      if (!grouped.has(cat)) grouped.set(cat, []);
+      grouped.get(cat).push(m);
+    });
+
+    const catOrder = getAllFridgeCategories();
+    const orderedCats = catOrder.filter((c) => grouped.has(c))
+      .concat([...grouped.keys()].filter((c) => !catOrder.includes(c)));
+
+    let html = `<option value="" ${!selId ? 'selected' : ''}>✨ ＋ 新規マスタとして登録</option>`;
+    if (selId && !hasSelected) {
+      const fbLabel = fallbackName
+        ? `${fallbackName}${fallbackCat ? '（' + fallbackCat + '）' : ''}`
+        : selId;
+      html += `<optgroup label="AI一致（既存マスタ）"><option value="${escapeHtml(selId)}" selected>🔗 ${escapeHtml(fbLabel)}</option></optgroup>`;
+    }
+    orderedCats.forEach((cat) => {
+      const list = grouped.get(cat) || [];
+      if (list.length === 0) return;
+      const opts = list.map((m) =>
+        `<option value="${escapeHtml(m.id)}" ${selId === m.id ? 'selected' : ''}>${escapeHtml(m.name)}</option>`
+      ).join('');
+      html += `<optgroup label="${escapeHtml(cat)}">${opts}</optgroup>`;
+    });
+    return html;
+  }
 
   // --- IndexedDB helpers (KakeiFlowBackupDB 直接読み書き) ---
   function readIdbKey(dbName, storeName, key) {
@@ -523,6 +587,17 @@
       const data = await apiGet('receiptBatches');
       state.batches = Array.isArray(data.batches) ? data.batches : [];
       state.openTasks = Array.isArray(data.openTasks) ? data.openTasks : [];
+      if (Array.isArray(data.masters) && data.masters.length > 0) {
+        state.fridgeMasters = data.masters
+          .filter((m) => m && m.id && m.name)
+          .map((m) => ({
+            id: String(m.id).trim(),
+            name: String(m.name).trim(),
+            category: normalizeFridgeCategory(m.category, m.name)
+          }));
+      } else if (state.fridgeMasters.length === 0) {
+        state.fridgeMasters = loadCachedFridgeMasters();
+      }
       if (data.aiUsage) {
         document.getElementById('aiUsageBadge').textContent =
           `${data.aiUsage.used} / ${data.aiUsage.limit}回（残り ${data.aiUsage.remaining}回）`;
@@ -551,6 +626,9 @@
 
   async function openReviewView(batch) {
     await refreshPaymentAccountsFromKakeiFlow();
+    if (state.fridgeMasters.length === 0) {
+      state.fridgeMasters = loadCachedFridgeMasters();
+    }
     state.view = 'review';
     state.activeBatch = JSON.parse(JSON.stringify(batch));
     state.activeReceiptIdx = 0;
@@ -765,7 +843,12 @@
         <div class="sub-block">
           <div class="section-head">
             <h3 class="section-title">🥬 冷蔵庫在庫へ追加（食品・調味料のみ）</h3>
-            <span class="pill">${fridgeItems.filter((f) => f.enabled !== false).length}品</span>
+            <div class="fridge-head-actions">
+              ${fridgeItems.length > 0
+                ? `<button type="button" class="fridge-bulk-btn" data-toggle-all-fridge>${fridgeItems.some((f) => f.enabled !== false) ? 'すべて入れない' : 'すべて入れる'}</button>`
+                : ''}
+              <span class="pill" data-fridge-count-pill>${fridgeItems.filter((f) => f.enabled !== false).length} / ${fridgeItems.length}品</span>
+            </div>
           </div>
           <div class="fridge-items-wrap"></div>
           <button type="button" class="add-row-btn" data-add="fridge">＋ 食材を手動追加</button>
@@ -779,6 +862,15 @@
         rcpt.receiptTotal = Math.max(0, Math.round(Number(e.target.value || 0)));
         renderReview();
       });
+
+      const bulkToggleBtn = card.querySelector('[data-toggle-all-fridge]');
+      if (bulkToggleBtn) {
+        bulkToggleBtn.addEventListener('click', () => {
+          const anyEnabled = fridgeItems.some((f) => f.enabled !== false);
+          fridgeItems.forEach((f) => { f.enabled = !anyEnabled; });
+          renderReview();
+        });
+      }
 
       const kWrap = card.querySelector('.kakeibo-entries-wrap');
       entries.forEach((ent, eIdx) => {
@@ -848,39 +940,107 @@
           if (!customList.includes(String(fi.category || '').trim())) {
             fi.category = normalizeFridgeCategory(fi.category, fi.name);
           }
+          if (typeof fi.isNew !== 'boolean') {
+            fi.isNew = !String(fi.existingId || '').trim();
+          }
+          const isLinked = !fi.isNew && Boolean(String(fi.existingId || '').trim());
+          const linkedMaster = isLinked
+            ? state.fridgeMasters.find((m) => m.id === String(fi.existingId || '').trim())
+            : null;
+          if (linkedMaster) {
+            fi.name = linkedMaster.name;
+            fi.category = linkedMaster.category;
+          }
+
+          const isEnabled = fi.enabled !== false;
           const row = document.createElement('div');
-          row.className = 'fridge-row';
+          row.className = 'fridge-row ' + (isLinked ? 'is-existing' : 'is-new') + (isEnabled ? '' : ' disabled');
+
+          const masterSelectHtml = buildMasterSelectOptionsHtml(
+            isLinked ? fi.existingId : '',
+            fi.name,
+            fi.category
+          );
           const allFCats = getAllFridgeCategories(fi.category);
           const fCatOpts = allFCats.map((c) =>
             `<option value="${escapeHtml(c)}" ${fi.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`
           ).join('') + `<option value="${ADD_FRIDGE_CAT_OPT}">＋ 新しいカテゴリを追加...</option>`;
+
+          const detailHtml = isLinked
+            ? `<div class="fridge-linked-info">
+                <div class="fridge-linked-text">📦 ${escapeHtml(fi.category || '野菜')}「${escapeHtml(fi.name || '')}」を在庫ありに更新</div>
+                <input class="inline-input qty-input" type="text" value="${escapeHtml(fi.quantity || '1')}" placeholder="数量" />
+              </div>`
+            : `<input class="inline-input fridge-name-input" type="text" value="${escapeHtml(fi.name || '')}" placeholder="新しいマスタ名（例: 豚こま肉）" />
+              <div class="fridge-sub-grid">
+                <select class="inline-select fridge-cat-select">${fCatOpts}</select>
+                <input class="inline-input qty-input" type="text" value="${escapeHtml(fi.quantity || '1')}" placeholder="数量（目安）" />
+              </div>`;
+
           row.innerHTML = `
-            <input type="checkbox" ${fi.enabled !== false ? 'checked' : ''} aria-label="在庫登録" />
-            <input class="inline-input" type="text" value="${escapeHtml(fi.name || '')}" placeholder="食材名" />
-            <button type="button" class="mini-del-btn" aria-label="削除">✕</button>
-            <select class="inline-select">${fCatOpts}</select>
-            <input class="inline-input qty-input" type="text" value="${escapeHtml(fi.quantity || '1')}" placeholder="数量（目安）" />
+            <div class="fridge-row-top">
+              <label class="fridge-toggle-label">
+                <input type="checkbox" ${isEnabled ? 'checked' : ''} aria-label="冷蔵庫に登録する" />
+                <span>${isEnabled ? '冷蔵庫に入れる' : '入れない'}</span>
+              </label>
+              <div class="fridge-top-right">
+                <span class="fridge-mode-badge ${isLinked ? 'badge-existing' : 'badge-new'}">${isLinked ? '🔗 既存マスタ' : '✨ 新規マスタ'}</span>
+                <button type="button" class="mini-del-btn" aria-label="削除">✕</button>
+              </div>
+            </div>
+            ${fi.receiptText ? `<div class="fridge-receipt-note">🧾 レシート表記: ${escapeHtml(fi.receiptText)}</div>` : ''}
+            <select class="inline-select fridge-master-select" aria-label="登録先マスタを選択">${masterSelectHtml}</select>
+            ${detailHtml}
           `;
+
           row.querySelector('input[type="checkbox"]').addEventListener('change', (e) => {
             fi.enabled = e.target.checked;
-            updateCommitSummary();
+            renderReview();
           });
-          row.querySelectorAll('input[type="text"]')[0].addEventListener('input', (e) => { fi.name = e.target.value; });
-          row.querySelector('select').addEventListener('change', (e) => {
-            const val = e.target.value;
-            if (val === ADD_FRIDGE_CAT_OPT) {
-              const addedRaw = window.prompt('新しく追加する食材カテゴリ名を入力してください（例：果物、飲み物、冷凍食品、お菓子）', '');
-              const saved = saveCustomFridgeCategory(addedRaw);
-              if (saved) {
-                fi.category = saved;
-                showToast(`🏷️ 食材カテゴリ「${saved}」を追加しました`);
+          row.querySelector('.fridge-master-select').addEventListener('change', (e) => {
+            const val = String(e.target.value || '').trim();
+            if (!val) {
+              fi.existingId = '';
+              fi.isNew = true;
+            } else {
+              fi.existingId = val;
+              fi.isNew = false;
+              const picked = state.fridgeMasters.find((m) => m.id === val);
+              if (picked) {
+                fi.name = picked.name;
+                fi.category = picked.category;
               }
-              renderReview();
-              return;
             }
-            fi.category = val;
+            renderReview();
           });
-          row.querySelectorAll('input[type="text"]')[1].addEventListener('input', (e) => { fi.quantity = e.target.value; });
+          const nameInput = row.querySelector('.fridge-name-input');
+          if (nameInput) {
+            nameInput.addEventListener('input', (e) => {
+              fi.name = e.target.value;
+              updateCommitSummary();
+            });
+          }
+          const catSelect = row.querySelector('.fridge-cat-select');
+          if (catSelect) {
+            catSelect.addEventListener('change', (e) => {
+              const val = e.target.value;
+              if (val === ADD_FRIDGE_CAT_OPT) {
+                const addedRaw = window.prompt('新しく追加する食材カテゴリ名を入力してください（例：果物、飲み物、冷凍食品、お菓子）', '');
+                const saved = saveCustomFridgeCategory(addedRaw);
+                if (saved) {
+                  fi.category = saved;
+                  showToast(`🏷️ 食材カテゴリ「${saved}」を追加しました`);
+                }
+                renderReview();
+                return;
+              }
+              fi.category = val;
+            });
+          }
+          const qtyInput = row.querySelector('.qty-input');
+          if (qtyInput) {
+            qtyInput.addEventListener('input', (e) => { fi.quantity = e.target.value; });
+          }
           row.querySelector('.mini-del-btn').addEventListener('click', () => {
             fridgeItems.splice(fIdx, 1);
             renderReview();
@@ -1002,7 +1162,7 @@
         if (e.enabled !== false) kakeiboSum += Math.round(Number(e.amount || 0));
       });
       (r.fridgeItems || []).forEach((f) => {
-        if (f.enabled !== false && String(f.name || '').trim()) fridgeCount++;
+        if (f.enabled !== false && (String(f.name || '').trim() || (!f.isNew && String(f.existingId || '').trim()))) fridgeCount++;
       });
     });
     const todoCount = (batch.data.matchedTasks || []).filter((t) => t.checked !== false).length;

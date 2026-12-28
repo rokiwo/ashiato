@@ -2726,8 +2726,8 @@
         catEditBtn.className = 'chip-del-btn';
         catEditBtn.style.cssText = 'font-size:11px;opacity:0.75;padding:0 5px;';
         catEditBtn.textContent = '🏷️';
-        catEditBtn.title = `「${item.name}」のカテゴリを変更`;
-        catEditBtn.setAttribute('aria-label', `${item.name}のカテゴリを変更`);
+        catEditBtn.title = `「${item.name}」の名前・カテゴリを編集`;
+        catEditBtn.setAttribute('aria-label', `${item.name}の名前・カテゴリを編集`);
         catEditBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           openCategoryPickerForItem(item);
@@ -2779,16 +2779,51 @@
     }).join('') + `<button type="button" id="addNewFridgeCatPickerBtn" style="padding:10px 8px;border-radius:10px;border:2px dashed #10B981;background:#ECFDF5;font-size:12.5px;font-weight:800;cursor:pointer;color:#047857;">＋ 新規追加</button>`;
 
     picker.innerHTML = `
-      <div style="background:#fff;border-radius:18px;padding:16px;width:100%;max-width:340px;box-shadow:0 18px 40px rgba(0,0,0,0.25);">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-          <strong style="font-size:14px;">🏷️ 「${escapeHtml(item.name)}」のカテゴリ変更</strong>
+      <div style="background:#fff;border-radius:18px;padding:16px;width:100%;max-width:360px;box-shadow:0 18px 40px rgba(0,0,0,0.25);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <strong style="font-size:14.5px;color:#0F172A;">✏️ 「${escapeHtml(item.name)}」を編集</strong>
           <button type="button" id="closeCatPickerBtn" style="border:none;background:#F1F5F9;border-radius:999px;width:30px;height:30px;font-weight:900;cursor:pointer;">✕</button>
         </div>
+        <div style="margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid #E2E8F0;">
+          <label for="masterNameEditInput" style="display:block;font-size:12px;font-weight:800;color:#475569;margin-bottom:6px;">マスタ名を変更</label>
+          <div style="display:flex;gap:6px;">
+            <input type="text" id="masterNameEditInput" value="${escapeHtml(item.name)}" maxlength="40" placeholder="新しい食材名" style="flex:1;min-width:0;padding:9px 10px;border-radius:10px;border:1.5px solid #CBD5E1;font-size:14px;font-weight:700;color:#0F172A;" />
+            <button type="button" id="saveMasterNameBtn" style="padding:9px 13px;border-radius:10px;border:none;background:#2563EB;color:#fff;font-size:12.5px;font-weight:800;cursor:pointer;white-space:nowrap;">保存</button>
+          </div>
+          <div style="font-size:11px;color:#64748B;margin-top:5px;">※旧名称は表記ゆれとして自動保持され、在庫状態は維持されます</div>
+        </div>
+        <div style="font-size:12px;font-weight:800;color:#475569;margin-bottom:8px;">🏷️ カテゴリを変更</div>
         <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;">${btnsHtml}</div>
       </div>
     `;
     picker.style.display = 'flex';
     picker.querySelector('#closeCatPickerBtn').onclick = () => { picker.style.display = 'none'; };
+
+    const nameInput = picker.querySelector('#masterNameEditInput');
+    const saveNameBtn = picker.querySelector('#saveMasterNameBtn');
+    const submitRename = async () => {
+      const nextName = String(nameInput ? nameInput.value : '').trim();
+      if (!nextName) {
+        showToast('食材名を入力してください');
+        return;
+      }
+      if (nextName === item.name) {
+        picker.style.display = 'none';
+        return;
+      }
+      const ok = await renameMasterItem(item.id, nextName);
+      if (ok) picker.style.display = 'none';
+    };
+    if (saveNameBtn) saveNameBtn.onclick = submitRename;
+    if (nameInput) {
+      nameInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          submitRename();
+        }
+      });
+    }
+
     const addNewBtn = picker.querySelector('#addNewFridgeCatPickerBtn');
     if (addNewBtn) {
       addNewBtn.onclick = () => {
@@ -2811,6 +2846,50 @@
         }
       };
     });
+  }
+
+  async function renameMasterItem(ingredientId, rawNewName) {
+    const target = state.inventory.find(i => i.id === ingredientId);
+    if (!target) return false;
+    const cleanName = String(rawNewName || '').trim().slice(0, 40);
+    if (!cleanName) {
+      showToast('食材名を入力してください');
+      return false;
+    }
+    if (cleanName === target.name) return true;
+
+    const normNew = normalizeText(cleanName);
+    const duplicate = state.inventory.find(i => i.id !== ingredientId && normalizeText(i.name) === normNew);
+    if (duplicate) {
+      showToast(`「${cleanName}」はすでに別のマスタに登録されています`);
+      return false;
+    }
+
+    const prevName = target.name;
+    const prevAliases = Array.isArray(target.aliases) ? target.aliases.slice() : [];
+    const nextAliases = prevAliases.filter(a => normalizeText(a) !== normNew);
+    if (prevName && normalizeText(prevName) !== normNew && !nextAliases.some(a => normalizeText(a) === normalizeText(prevName))) {
+      nextAliases.push(prevName);
+    }
+
+    target.name = cleanName;
+    target.aliases = nextAliases;
+    saveCache();
+    renderAll();
+    showToast(`マスタ名を「${prevName}」→「${cleanName}」へ変更しました`);
+
+    if (!isLiveMode() || String(ingredientId).startsWith('TMP_')) return true;
+    try {
+      await apiPost('updateMasterName', { ingredientId, name: cleanName });
+      return true;
+    } catch (err) {
+      target.name = prevName;
+      target.aliases = prevAliases;
+      saveCache();
+      renderAll();
+      showToast('マスタ名の保存に失敗: ' + err.message);
+      return false;
+    }
   }
 
   async function changeMasterItemCategory(ingredientId, newCat) {
@@ -2893,12 +2972,29 @@
       const grid = document.createElement('div');
       grid.className = 'restock-grid';
       items.forEach(item => {
+        const wrap = document.createElement('div');
+        wrap.className = 'restock-chip-wrap' + (item.inStock ? ' in-stock' : '');
+
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'restock-chip' + (item.inStock ? ' in-stock' : '');
         btn.textContent = (item.inStock ? '✓ ' : '＋ ') + item.name;
         btn.addEventListener('click', () => toggleStockFromRestock(item.id));
-        grid.appendChild(btn);
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'restock-edit-btn';
+        editBtn.textContent = '✏️';
+        editBtn.title = `「${item.name}」の名前・カテゴリを編集`;
+        editBtn.setAttribute('aria-label', `${item.name}の名前・カテゴリを編集`);
+        editBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          openCategoryPickerForItem(item);
+        });
+
+        wrap.appendChild(btn);
+        wrap.appendChild(editBtn);
+        grid.appendChild(wrap);
       });
       acc.appendChild(grid);
       container.appendChild(acc);

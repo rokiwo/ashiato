@@ -91,9 +91,27 @@
         padding: 12px; margin-top: 10px; max-width: 100%; overflow: hidden;
       }
       .rr-item-row {
-        background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px;
-        padding: 8px; margin-top: 6px; display: flex; flex-direction: column; gap: 6px;
+        background: #F8FAFC; border: 1.5px solid #E2E8F0; border-radius: 10px;
+        padding: 9px; margin-top: 6px; display: flex; flex-direction: column; gap: 6px;
+        transition: opacity 0.15s;
       }
+      .rr-item-row.is-existing { background: #F0FDF4; border-color: #BBF7D0; }
+      .rr-item-row.is-new { background: #EFF6FF; border-color: #BFDBFE; }
+      .rr-item-row.disabled { opacity: 0.48; background: #F1F5F9; border-color: #CBD5E1; }
+      .rr-toggle-pill {
+        display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px 3px 6px;
+        border-radius: 999px; font-size: 11px; font-weight: 800; cursor: pointer;
+        background: #DCFCE7; color: #166534; border: 1px solid #86EFAC;
+      }
+      .rr-item-row.disabled .rr-toggle-pill {
+        background: #E2E8F0; color: #475569; border-color: #CBD5E1;
+      }
+      .rr-mode-badge {
+        display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px;
+        font-size: 10px; font-weight: 800; white-space: nowrap;
+      }
+      .rr-mode-badge.existing { background: #DCFCE7; color: #15803D; }
+      .rr-mode-badge.new { background: #DBEAFE; color: #1D4ED8; }
       .rr-row-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
       .rr-input, .rr-select {
         width: 100%; min-width: 0; max-width: 100%; padding: 7px 9px;
@@ -119,11 +137,54 @@
 
   let batches = [];
   let openTasks = [];
+  let masters = [];
   let isBusy = false;
   let discardConfirmBatchId = '';
   let discardConfirmTimer = null;
   let bannerEl = null;
   let modalEl = null;
+
+  function loadCachedMasters() {
+    const keys = ['oishikattaFridge.cache.v1', 'TEST_oishikattaFridge.cache.v1', 'ashiato_fridge_inv_cache_v1'];
+    for (const k of keys) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        const arr = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.inventory) ? parsed.inventory : []);
+        const cleaned = arr
+          .filter((m) => m && m.id && m.name && !String(m.id).startsWith('TMP_'))
+          .map((m) => ({ id: String(m.id).trim(), name: String(m.name).trim(), category: String(m.category || '野菜').trim() || '野菜' }));
+        if (cleaned.length > 0) return cleaned;
+      } catch (ignore) {}
+    }
+    return [];
+  }
+
+  function buildMasterOptionsHtml(selectedId, fallbackName) {
+    const sel = String(selectedId || '').trim();
+    const list = masters.length > 0 ? masters : loadCachedMasters();
+    const grouped = new Map();
+    let hasSel = false;
+    list.forEach((m) => {
+      if (sel && m.id === sel) hasSel = true;
+      const c = m.category || '野菜';
+      if (!grouped.has(c)) grouped.set(c, []);
+      grouped.get(c).push(m);
+    });
+    let html = '<option value=""' + (!sel ? ' selected' : '') + '>✨ ＋ 新規マスタとして登録</option>';
+    if (sel && !hasSel) {
+      html += '<optgroup label="AI一致（既存マスタ）"><option value="' + escapeHtml(sel) + '" selected>🔗 ' + escapeHtml(fallbackName || sel) + '</option></optgroup>';
+    }
+    const cats = FRIDGE_CATEGORIES.filter((c) => grouped.has(c)).concat([...grouped.keys()].filter((c) => !FRIDGE_CATEGORIES.includes(c)));
+    cats.forEach((c) => {
+      const opts = (grouped.get(c) || []).map((m) =>
+        '<option value="' + escapeHtml(m.id) + '"' + (sel === m.id ? ' selected' : '') + '>' + escapeHtml(m.name) + '</option>'
+      ).join('');
+      html += '<optgroup label="' + escapeHtml(c) + '">' + opts + '</optgroup>';
+    });
+    return html;
+  }
 
   async function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -157,6 +218,11 @@
       if (!data || data.status !== 'ok') return;
       batches = Array.isArray(data.batches) ? data.batches : [];
       openTasks = Array.isArray(data.openTasks) ? data.openTasks : [];
+      if (Array.isArray(data.masters) && data.masters.length > 0) {
+        masters = data.masters.filter((m) => m && m.id && m.name);
+      } else if (masters.length === 0) {
+        masters = loadCachedMasters();
+      }
       updateBanner();
       if (modalEl && modalEl.style.display === 'flex') renderModal();
     } catch (ignore) {}
@@ -308,32 +374,80 @@
         fWrap.innerHTML = '<div style="font-size:11px;color:#64748B;margin-top:4px;">抽出された食材なし</div>';
       } else {
         items.forEach((fi, fIdx) => {
+          if (typeof fi.isNew !== 'boolean') {
+            fi.isNew = !String(fi.existingId || '').trim();
+          }
+          const isLinked = !fi.isNew && Boolean(String(fi.existingId || '').trim());
+          const allMasters = masters.length > 0 ? masters : loadCachedMasters();
+          const linkedMaster = isLinked ? allMasters.find((m) => m.id === String(fi.existingId || '').trim()) : null;
+          if (linkedMaster) {
+            fi.name = linkedMaster.name;
+            fi.category = linkedMaster.category;
+          }
+          const isEnabled = fi.enabled !== false;
           const row = document.createElement('div');
-          row.className = 'rr-item-row';
-          const catOpts = FRIDGE_CATEGORIES.map((c) =>
-            '<option value="' + c + '"' + (fi.category === c ? ' selected' : '') + '>' + c + '</option>'
+          row.className = 'rr-item-row ' + (isLinked ? 'is-existing' : 'is-new') + (isEnabled ? '' : ' disabled');
+          const catOpts = Array.from(new Set(FRIDGE_CATEGORIES.concat(fi.category ? [fi.category] : []))).map((c) =>
+            '<option value="' + escapeHtml(c) + '"' + (fi.category === c ? ' selected' : '') + '>' + escapeHtml(c) + '</option>'
           ).join('');
+          const masterOpts = buildMasterOptionsHtml(isLinked ? fi.existingId : '', fi.name);
+          const detailLine = isLinked
+            ? '<div class="rr-row-line">' +
+                '<div style="flex:1;font-size:11.5px;font-weight:700;color:#166534;">📦 ' + escapeHtml(fi.category || '野菜') + '「' + escapeHtml(fi.name || '') + '」を在庫ありに更新</div>' +
+                '<input class="rr-input rr-qty-input" type="text" value="' + escapeHtml(fi.quantity || '1') + '" placeholder="数量" style="width:82px;flex:0 0 82px;" />' +
+              '</div>'
+            : '<div class="rr-row-line">' +
+                '<input class="rr-input rr-name-input" type="text" value="' + escapeHtml(fi.name || '') + '" placeholder="新しいマスタ名" style="flex:1;" />' +
+              '</div>' +
+              '<div class="rr-row-line">' +
+                '<select class="rr-select rr-cat-select" style="flex:1;">' + catOpts + '</select>' +
+                '<input class="rr-input rr-qty-input" type="text" value="' + escapeHtml(fi.quantity || '1') + '" placeholder="数量" style="width:82px;flex:0 0 82px;" />' +
+              '</div>';
           row.innerHTML =
-            '<div class="rr-row-line">' +
-              '<input type="checkbox" ' + (fi.enabled !== false ? 'checked' : '') + ' style="width:18px;height:18px;flex-shrink:0;" />' +
-              '<input class="rr-input" type="text" value="' + escapeHtml(fi.name || '') + '" placeholder="食材名" style="flex:1;" />' +
-              '<button type="button" class="rr-btn rr-btn-danger" style="padding:6px 9px;flex-shrink:0;">✕</button>' +
+            '<div class="rr-row-line" style="justify-content:space-between;">' +
+              '<label class="rr-toggle-pill">' +
+                '<input type="checkbox" ' + (isEnabled ? 'checked' : '') + ' style="width:15px;height:15px;margin:0;accent-color:#059669;" />' +
+                '<span>' + (isEnabled ? '冷蔵庫に入れる' : '入れない') + '</span>' +
+              '</label>' +
+              '<div style="display:flex;align-items:center;gap:5px;">' +
+                '<span class="rr-mode-badge ' + (isLinked ? 'existing' : 'new') + '">' + (isLinked ? '🔗 既存' : '✨ 新規') + '</span>' +
+                '<button type="button" class="rr-btn rr-btn-danger" style="padding:4px 8px;flex-shrink:0;">✕</button>' +
+              '</div>' +
             '</div>' +
-            '<div class="rr-row-line">' +
-              '<select class="rr-select" style="flex:1;">' + catOpts + '</select>' +
-              '<input class="rr-input" type="text" value="' + escapeHtml(fi.quantity || '1') + '" placeholder="数量" style="width:88px;flex:0 0 88px;" />' +
-            '</div>';
-          row.querySelector('input[type="checkbox"]').onchange = (e) => { fi.enabled = e.target.checked; };
-          row.querySelectorAll('input[type="text"]')[0].oninput = (e) => { fi.name = e.target.value; };
-          row.querySelector('select').onchange = (e) => { fi.category = e.target.value; };
-          row.querySelectorAll('input[type="text"]')[1].oninput = (e) => { fi.quantity = e.target.value; };
+            (fi.receiptText ? '<div style="font-size:10.5px;color:#64748B;font-weight:700;">🧾 レシート表記: ' + escapeHtml(fi.receiptText) + '</div>' : '') +
+            '<select class="rr-select rr-master-select">' + masterOpts + '</select>' +
+            detailLine;
+
+          row.querySelector('input[type="checkbox"]').onchange = (e) => { fi.enabled = e.target.checked; renderModal(); };
+          row.querySelector('.rr-master-select').onchange = (e) => {
+            const val = String(e.target.value || '').trim();
+            if (!val) {
+              fi.existingId = '';
+              fi.isNew = true;
+            } else {
+              fi.existingId = val;
+              fi.isNew = false;
+              const picked = allMasters.find((m) => m.id === val);
+              if (picked) {
+                fi.name = picked.name;
+                fi.category = picked.category;
+              }
+            }
+            renderModal();
+          };
+          const nmInp = row.querySelector('.rr-name-input');
+          if (nmInp) nmInp.oninput = (e) => { fi.name = e.target.value; };
+          const catSel = row.querySelector('.rr-cat-select');
+          if (catSel) catSel.onchange = (e) => { fi.category = e.target.value; };
+          const qtyInp = row.querySelector('.rr-qty-input');
+          if (qtyInp) qtyInp.oninput = (e) => { fi.quantity = e.target.value; };
           row.querySelector('.rr-btn-danger').onclick = () => { items.splice(fIdx, 1); renderModal(); };
           fWrap.appendChild(row);
         });
       }
 
       card.querySelector('[data-add="fridge"]').onclick = () => {
-        b.fridgeItems.push({ existingId: '', name: '', category: '野菜', quantity: '1', receiptText: '', enabled: true });
+        b.fridgeItems.push({ existingId: '', isNew: true, name: '', category: '野菜', quantity: '1', receiptText: '', enabled: true });
         renderModal();
       };
 

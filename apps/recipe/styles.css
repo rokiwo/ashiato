@@ -1350,12 +1350,27 @@ button, label, a {
   opacity: 0.6;
 }
 
-.restock-chip {
-  min-height: 38px;
-  padding: 0 12px;
+.restock-chip-wrap {
+  display: inline-flex;
+  align-items: stretch;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--surface-muted);
+  overflow: hidden;
+  max-width: 100%;
+}
+
+.restock-chip-wrap.in-stock {
+  border-color: #6ee7b7;
+  background: var(--success-soft);
+}
+
+.restock-chip {
+  min-height: 36px;
+  padding: 0 8px 0 12px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   color: var(--text-muted);
   font-size: 0.82rem;
   font-weight: 700;
@@ -1365,9 +1380,27 @@ button, label, a {
 }
 
 .restock-chip.in-stock {
-  border-color: #6ee7b7;
-  background: var(--success-soft);
+  border-color: transparent;
+  background: transparent;
   color: #065f46;
+}
+
+.restock-edit-btn {
+  min-height: 36px;
+  padding: 0 9px 0 5px;
+  border: none;
+  border-left: 1px solid rgba(148, 163, 184, 0.28);
+  background: transparent;
+  font-size: 0.72rem;
+  opacity: 0.72;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.restock-edit-btn:active {
+  opacity: 1;
 }
 
 .add-master-card {
