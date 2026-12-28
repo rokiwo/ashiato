@@ -327,7 +327,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.11',
+      version: 'v8.4.12',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -349,7 +349,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.11',
+      version: 'v8.4.12',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -1187,6 +1187,9 @@
       .replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, '')
       .replace(/^[【\[]?(?:買い物|買うもの)[】\]]?\s*/g, '')
       .replace(/\s*[(\[（【][^)\]）】]*[)\]）】]\s*$/g, '')
+      .replace(/(?:\s+|×|x|X)*(?:\d+(?:\.\d+)?|[一二三四五六七八九十]+)\s*(?:個|本|袋|箱|パック|玉|束|枚|組|セット|缶|瓶|丁|切れ|ロール|足|冊|尾|匹|株|房|kg|g|ml|mL|L|リットル)$/i, '')
+      .replace(/\s*(?:詰め替え(?:用)?|詰替(?:用)?|つめかえ(?:用)?|大容量|特大|徳用)$/, '')
+      .replace(/[\u30a1-\u30f6]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 96))
       .replace(/[\s・,、。]+/g, '')
       .trim()
       .toLowerCase();
@@ -1393,6 +1396,7 @@
 
     // 買い物リスト（ペアカレに一本化・ふたり共有）
     const seenShop = new Set();
+    const seenShopDone = new Set();
     allEvents
       .filter((e) => isShoppingEvent(e))
       .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')))
@@ -1408,12 +1412,15 @@
           place: String(ev.shoppingPlace || '').trim(),
           memo: String(ev.memo || '').replace(/\n?\[PAIRCAL_SHOPPING:[^\]]*\]/g, '').replace(/(?:^|\s)📍\s*[^\s]+/g, '').trim()
         };
+        const key = normalizeItemKey(cleanTitle);
         if (entry.completed) {
-          out.shoppingDone.push(entry);
+          if (!key || !seenShopDone.has(key)) {
+            if (key) seenShopDone.add(key);
+            out.shoppingDone.push(entry);
+          }
         } else {
-          const key = normalizeItemKey(cleanTitle);
-          if (!seenShop.has(key)) {
-            seenShop.add(key);
+          if (!key || !seenShop.has(key)) {
+            if (key) seenShop.add(key);
             out.shoppingActive.push(entry);
           }
         }
@@ -2196,15 +2203,223 @@
     }
   }
 
+  const HUB_FRIDGE_INV_CACHE_KEY = 'ashiato_fridge_inv_cache_v1';
+  let cachedFridgeInventory = null;
+  let cachedFridgeInventoryAt = 0;
+
+  function readBestCachedFridgeInventory() {
+    let bestItems = Array.isArray(cachedFridgeInventory) && cachedFridgeInventory.length > 0 ? cachedFridgeInventory : null;
+    let bestAt = bestItems ? cachedFridgeInventoryAt : 0;
+
+    try {
+      const rawHub = localStorage.getItem(HUB_FRIDGE_INV_CACHE_KEY);
+      if (rawHub) {
+        const p = JSON.parse(rawHub);
+        const items = p && Array.isArray(p.inventory) ? p.inventory : null;
+        const ts = Number((p && p.updatedAt) || 0);
+        if (items && items.length > 0 && (!bestItems || ts > bestAt)) {
+          bestItems = items;
+          bestAt = ts;
+        }
+      }
+    } catch (ignore) {}
+
+    try {
+      const rawRec = localStorage.getItem('oishikattaFridge.cache.v1');
+      if (rawRec) {
+        const p = JSON.parse(rawRec);
+        const items = p && Array.isArray(p.inventory) ? p.inventory : null;
+        const ts = Date.parse((p && (p.lastSyncedAt || p.savedAt || p.updatedAt)) || '') || 0;
+        if (items && items.length > 0 && (!bestItems || ts >= bestAt)) {
+          bestItems = items;
+          bestAt = ts;
+        }
+      }
+    } catch (ignore) {}
+
+    return bestItems;
+  }
+
+  async function copyHubClipboardText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (ignore) {}
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      ta.style.top = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch (ignore) {
+      return false;
+    }
+  }
+
+  function buildTodayRecipeGeminiPrompt(inventory) {
+    const list = Array.isArray(inventory) ? inventory : [];
+    const SEASONING_CATS = new Set(['調味料', '調味料・その他']);
+    const CAT_ORDER = ['肉', '魚', '卵', '野菜', '乳製品', '豆・きのこ', '乾物', '加工品', '主食', '飲み物', 'その他'];
+    const foodsByCat = new Map();
+    const seasonings = [];
+    const seenFood = new Set();
+    const seenSeasoning = new Set();
+
+    list.forEach((it) => {
+      if (!it) return;
+      const inStock = it.inStock === true || it.status === 'あり';
+      if (!inStock) return;
+      const name = String(it.name || '').trim();
+      if (!name) return;
+      const cat = String(it.category || 'その他').trim() || 'その他';
+      if (SEASONING_CATS.has(cat)) {
+        if (!seenSeasoning.has(name)) {
+          seenSeasoning.add(name);
+          seasonings.push(name);
+        }
+      } else {
+        if (!seenFood.has(name)) {
+          seenFood.add(name);
+          if (!foodsByCat.has(cat)) foodsByCat.set(cat, []);
+          foodsByCat.get(cat).push(name);
+        }
+      }
+    });
+
+    const foodLines = [];
+    const orderedCats = [
+      ...CAT_ORDER.filter((c) => foodsByCat.has(c)),
+      ...Array.from(foodsByCat.keys()).filter((c) => !CAT_ORDER.includes(c))
+    ];
+    orderedCats.forEach((cat) => {
+      const names = foodsByCat.get(cat) || [];
+      if (names.length > 0) {
+        foodLines.push(`・${cat}：${names.join('、')}`);
+      }
+    });
+
+    const foodBlock = foodLines.length > 0
+      ? foodLines.join('\n')
+      : '・（在庫データ未登録のため、一般的な家庭の食材を前提に相談してください）';
+    const seasoningBlock = seasonings.length > 0
+      ? seasonings.join('、')
+      : '（登録なし・一般的な基本調味料を想定してください）';
+
+    const prompt = [
+      'いま冷蔵庫にある食材と手持ちの調味料を使って、今日のレシピを一緒に考えてください！',
+      '',
+      '【冷蔵庫の中身（食材）】',
+      foodBlock,
+      '',
+      '【手持ちの調味料】',
+      seasoningBlock,
+      '',
+      '【進め方（2ステップでお願いします）】',
+      '■ ステップ1：今日の気分確認 ＆ 時間別のレシピ提案',
+      '1. まず最初に「今日の気分（がっつり・さっぱり・あったか・おつまみ等）や、特に使いたい食材はありますか？」と一言きいてください。',
+      '2. そのうえで、上記の冷蔵庫の中身と調味料だけで作れるレシピ（買い足し不要・2人分目安）を、調理時間別に分けて提案してください：',
+      '   - ⚡ 短時間（〜15分）：1〜2案',
+      '   - 🍳 普通くらい（15〜30分）：1〜2案',
+      '   - 🍲 じっくり（30分〜）：1〜2案',
+      '3. 各案は「料理名・調理時間・使う食材・一言ポイント」をスマホで見やすく提示し、最後に「気になる案や気分の希望があれば教えてください！決まったら『OK』『これにする』と教えてください」と添えてください。',
+      '※この段階ではまだ画像や登録用コードブロックは生成せず、ユーザーからのOK（決定）を待ってください。',
+      '',
+      '■ ステップ2：ユーザーからOKが出たら「完成画像」と「登録用コードブロック」を生成',
+      'ユーザーからOK（「これでOK」「それにする」「決定」「登録して」など）が出たら、次の2つをまとめて生成してください：',
+      '1. その料理の美味しそうな完成イメージ画像を1枚生成する（料理写真風）',
+      '2. 合わせ調味料（2種類以上）は必ず【A】（2組目は【B】）でグループ化し、アプリ（あしあと／レシピ帳）の「📋 コピーから即登録」へそのまま貼り付けて登録できる下記の ```text コードブロック1つだけを厳守して出力する：',
+      '',
+      '```text',
+      '# [レシピ帳] （料理名）',
+      'カテゴリ: （主菜 / 副菜 / 汁物 / ご飯・麺 / スイーツ）',
+      '調理時間: （例: 15分）',
+      '人数: （例: 2人分）',
+      '絵文字: （料理に合う絵文字1つ 例: 🍳）',
+      '評価: 5',
+      'タグ: （カンマ区切りで3〜5個 例: 時短, 冷蔵庫アレンジ）',
+      '出典: Gemini',
+      'メモ: （ポイントやアレンジメモを1行で）',
+      '',
+      '[材料]',
+      '- （食材名） | （分量）',
+      '- [A] （合わせ調味料1） | （分量）',
+      '- [A] （合わせ調味料2） | （分量）',
+      '',
+      '[作り方]',
+      '1. （手順1）',
+      '2. 混ぜ合わせた【A】を加えて絡める。',
+      '```'
+    ].join('\n');
+
+    return {
+      prompt,
+      foodCount: seenFood.size,
+      seasoningCount: seenSeasoning.size
+    };
+  }
+
+  async function handleAskTodayRecipeInGemini() {
+    const btn = document.getElementById('dashAskGeminiRecipeBtn');
+    const cfg = loadHubConfig();
+    let inv = readBestCachedFridgeInventory();
+
+    // キャッシュがあればネットワーク待ちゼロで即コピー＆Gemini起動（iOSのポップアップ制限回避）
+    if (!inv && cfg.gasUrl) {
+      if (btn) btn.disabled = true;
+      try {
+        const qsInv = new URLSearchParams({ action: 'inventory', passcode: cfg.passcode });
+        const res = await fetch(cfg.gasUrl + '?' + qsInv.toString(), { method: 'GET' });
+        const data = await res.json();
+        if (data && data.status === 'ok' && Array.isArray(data.inventory)) {
+          inv = data.inventory;
+          cachedFridgeInventory = inv;
+          cachedFridgeInventoryAt = Date.now();
+          safeSetLs(HUB_FRIDGE_INV_CACHE_KEY, JSON.stringify({ inventory: inv, updatedAt: cachedFridgeInventoryAt }));
+        }
+      } catch (ignore) {
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    const built = buildTodayRecipeGeminiPrompt(inv || []);
+    const copied = await copyHubClipboardText(built.prompt);
+    const geminiUrl = 'https://gemini.google.com/app';
+    let opened = null;
+    try {
+      opened = window.open(geminiUrl, '_blank', 'noopener');
+    } catch (ignore) {}
+
+    if (copied) {
+      const detail = (built.foodCount > 0 || built.seasoningCount > 0)
+        ? `食材${built.foodCount}品・調味料${built.seasoningCount}品をコピーしました！`
+        : 'プロンプトをコピーしました！';
+      if (opened) {
+        showToast(`✨ ${detail}Geminiに貼り付けて送信してください`);
+      } else {
+        showToast(`✨ ${detail}Geminiを開いて貼り付けてください`);
+        try { window.location.href = geminiUrl; } catch (ignore) {}
+      }
+    } else {
+      showToast('⚠️ コピーに失敗しました。もう一度タップしてください');
+    }
+  }
+
   function renderFridgeCountFromCache() {
     const statusPill = document.getElementById('dashFridgeStatusPill');
     const countText = document.getElementById('dashFridgeCountText');
     try {
-      const raw = localStorage.getItem('oishikattaFridge.cache.v1');
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      const inv = (parsed && Array.isArray(parsed.inventory)) ? parsed.inventory : [];
-      if (inv.length > 0) {
+      const inv = readBestCachedFridgeInventory();
+      if (inv && inv.length > 0) {
         const inStock = inv.filter((it) => it && (it.inStock || it.status === 'あり')).length;
         if (countText) countText.textContent = `在庫あり ${inStock}品（登録マスタ ${inv.length}品）`;
         if (statusPill) statusPill.textContent = 'キャッシュ';
@@ -2249,6 +2464,9 @@
     if (invRes.status === 'fulfilled' && invRes.value && invRes.value.status === 'ok') {
       const inv = Array.isArray(invRes.value.inventory) ? invRes.value.inventory : [];
       if (inv.length > 0) {
+        cachedFridgeInventory = inv;
+        cachedFridgeInventoryAt = Date.now();
+        safeSetLs(HUB_FRIDGE_INV_CACHE_KEY, JSON.stringify({ inventory: inv, updatedAt: cachedFridgeInventoryAt }));
         const inStock = inv.filter((it) => it && it.status === 'あり').length;
         if (countText) countText.textContent = `在庫あり ${inStock}品（登録マスタ ${inv.length}品）`;
         if (statusPill) statusPill.textContent = '最新';
@@ -4000,6 +4218,8 @@
     if (dashGoReadyBtn) dashGoReadyBtn.addEventListener('click', () => sendToFrame('recipe', { type: 'hub:recipe-action', action: 'switch-tab', tab: 'recipes' }, true));
     const dashGoRecipeBtn = document.getElementById('dashGoRecipeBtn');
     if (dashGoRecipeBtn) dashGoRecipeBtn.addEventListener('click', () => sendToFrame('recipe', { type: 'hub:recipe-action', action: 'switch-tab', tab: 'catalog' }, true));
+    const dashAskGeminiRecipeBtn = document.getElementById('dashAskGeminiRecipeBtn');
+    if (dashAskGeminiRecipeBtn) dashAskGeminiRecipeBtn.addEventListener('click', () => { void handleAskTodayRecipeInGemini(); });
 
     // ホーム：自分のタスク操作
     const openPaircalTaskCalBtn = document.getElementById('openPaircalTaskCalBtn');
@@ -4877,22 +5097,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.11',
+        url: './gas/ashiato_main_gas.gs?v=8.4.12',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.11',
+        url: './gas/paircal_sync_gas.gs?v=8.4.12',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.11',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.12',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.11',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.12',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }

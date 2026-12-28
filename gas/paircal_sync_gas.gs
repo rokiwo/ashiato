@@ -787,10 +787,24 @@ function applyReminderIfNeeded_(ev, reminderMinutes) {
   } catch (ignore) {}
 }
 
+function normalizeShoppingTaskKey_(rawTitle) {
+  var s = String(rawTitle || '').replace(/^(?:🛒|🛍️)\s*/, '').trim();
+  if (!s) return '';
+  s = s
+    .replace(/(?:\s+|×|x|X)*(?:\d+(?:\.\d+)?|[一二三四五六七八九十]+)\s*(?:個|本|袋|箱|パック|玉|束|枚|組|セット|缶|瓶|丁|切れ|ロール|足|冊|尾|匹|株|房|kg|g|ml|mL|L|リットル)$/i, '')
+    .replace(/\s*(?:詰め替え(?:用)?|詰替(?:用)?|つめかえ(?:用)?|大容量|特大|徳用)$/, '')
+    .replace(/[Ａ-Ｚａ-ｚ０-９]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 65248); })
+    .replace(/[\u30a1-\u30f6]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 96); })
+    .replace(/[\s　・,、。]+/g, '')
+    .toLowerCase();
+  return s;
+}
+
 function fetchAllGoogleTasksMap_(taskLists) {
   var items = [];
   var byGoogleTaskId = {};
   var byPairCalId = {};
+  var byPairCalIdAll = {};
   var lists = Array.isArray(taskLists) ? taskLists : [];
   // ⚠️ 重要：Google Tasks API は completedMin を渡すと未完了(needsAction)タスクが全件除外される仕様のため、
   // ①未完了タスク(completedMinなし) と ②直近14日間の完了済みタスク(completedMinあり) を必ず別クエリで取得して統合する
@@ -805,7 +819,12 @@ function fetchAllGoogleTasksMap_(taskLists) {
     var notes = t.notes || '';
     var m = notes.match(/\[PAIRCAL_ID:([^\]]+)\]/);
     if (m && m[1]) {
-      byPairCalId[m[1]] = entry;
+      var pid = m[1];
+      if (!byPairCalIdAll[pid]) byPairCalIdAll[pid] = [];
+      byPairCalIdAll[pid].push(entry);
+      if (!byPairCalId[pid] || (byPairCalId[pid].task.status === 'completed' && t.status !== 'completed')) {
+        byPairCalId[pid] = entry;
+      }
     }
   }
 
@@ -857,7 +876,8 @@ function fetchAllGoogleTasksMap_(taskLists) {
   return {
     items: items,
     byGoogleTaskId: byGoogleTaskId,
-    byPairCalId: byPairCalId
+    byPairCalId: byPairCalId,
+    byPairCalIdAll: byPairCalIdAll
   };
 }
 
@@ -915,21 +935,38 @@ function syncGoogleTasks_(payload) {
     var state = fetchAllGoogleTasksMap_(taskLists);
     var removedTaskIds = {};
 
-    // 1. ペアカレで削除されたタスクを Google Tasks から削除
+    // 1. ペアカレで削除されたタスクを Google Tasks から削除（同一 PAIRCAL_ID の重複も含め全件削除）
     var taskDeletions = Array.isArray(payload.taskDeletions) ? payload.taskDeletions : [];
     for (var di = 0; di < taskDeletions.length; di++) {
       var delItem = taskDeletions[di];
       if (!delItem) continue;
-      var foundDel = (delItem.googleTaskId && state.byGoogleTaskId[delItem.googleTaskId]) ||
-        (delItem.id && state.byPairCalId[delItem.id]) ||
-        null;
-      var delListId = foundDel ? foundDel.listId : (delItem.googleTaskListId || defaultListId);
-      var delTaskId = foundDel ? foundDel.task.id : delItem.googleTaskId;
-      if (delListId && delTaskId) {
-        try {
-          Tasks.Tasks.remove(delListId, delTaskId);
-          removedTaskIds[delTaskId] = true;
-        } catch (ignore) {}
+      var delTargets = [];
+      if (delItem.googleTaskId && state.byGoogleTaskId[delItem.googleTaskId]) {
+        delTargets.push(state.byGoogleTaskId[delItem.googleTaskId]);
+      }
+      if (delItem.id && state.byPairCalIdAll && state.byPairCalIdAll[delItem.id]) {
+        var dupDels = state.byPairCalIdAll[delItem.id];
+        for (var ddi = 0; ddi < dupDels.length; ddi++) {
+          if (delTargets.indexOf(dupDels[ddi]) === -1) delTargets.push(dupDels[ddi]);
+        }
+      }
+      if (delTargets.length > 0) {
+        for (var dti = 0; dti < delTargets.length; dti++) {
+          var dtEntry = delTargets[dti];
+          if (!dtEntry || !dtEntry.task || !dtEntry.task.id || removedTaskIds[dtEntry.task.id]) continue;
+          try {
+            Tasks.Tasks.remove(dtEntry.listId, dtEntry.task.id);
+            removedTaskIds[dtEntry.task.id] = true;
+          } catch (ignore) {}
+        }
+      } else if (delItem.googleTaskId) {
+        var delListId = delItem.googleTaskListId || defaultListId;
+        if (delListId && !removedTaskIds[delItem.googleTaskId]) {
+          try {
+            Tasks.Tasks.remove(delListId, delItem.googleTaskId);
+            removedTaskIds[delItem.googleTaskId] = true;
+          } catch (ignore) {}
+        }
       }
     }
 
@@ -937,23 +974,23 @@ function syncGoogleTasks_(payload) {
     var taskUpserts = Array.isArray(payload.taskUpserts) ? payload.taskUpserts : [];
     var pushedTaskMapping = {};
 
+    function cleanupDuplicatePairCalTasks_(paircalId, keepTaskId) {
+      if (!paircalId || !state.byPairCalIdAll || !state.byPairCalIdAll[paircalId]) return;
+      var allEntries = state.byPairCalIdAll[paircalId];
+      for (var ci = 0; ci < allEntries.length; ci++) {
+        var dupEntry = allEntries[ci];
+        if (!dupEntry || !dupEntry.task || !dupEntry.task.id) continue;
+        if (dupEntry.task.id === keepTaskId || removedTaskIds[dupEntry.task.id]) continue;
+        try {
+          Tasks.Tasks.remove(dupEntry.listId, dupEntry.task.id);
+          removedTaskIds[dupEntry.task.id] = true;
+        } catch (ignore) {}
+      }
+    }
+
     for (var ui = 0; ui < taskUpserts.length; ui++) {
       var item = taskUpserts[ui];
       if (!item || !item.id) continue;
-
-      var target = (item.googleTaskId && state.byGoogleTaskId[item.googleTaskId]) ||
-        state.byPairCalId[item.id] ||
-        null;
-
-      if (!target && item.googleTaskId) {
-        try {
-          var fallbackListId = item.googleTaskListId || defaultListId;
-          var fetched = Tasks.Tasks.get(fallbackListId, item.googleTaskId);
-          if (fetched && fetched.id && !fetched.deleted) {
-            target = { task: fetched, listId: fallbackListId };
-          }
-        } catch (ignore) {}
-      }
 
       var titleText = (item.title || 'タスク').trim();
       var descLines = [];
@@ -963,8 +1000,46 @@ function syncGoogleTasks_(payload) {
       var wantDueDate = item.date ? String(item.date).slice(0, 10) : '';
       var dueIso = wantDueDate ? (wantDueDate + 'T00:00:00.000Z') : null;
       var wantCompleted = Boolean(item.isCompleted);
-
       var isShoppingPayload = fullNotes.indexOf('[PAIRCAL_SHOPPING:') !== -1;
+
+      var target = (item.googleTaskId && state.byGoogleTaskId[item.googleTaskId]) ||
+        state.byPairCalId[item.id] ||
+        null;
+      if (target && removedTaskIds[target.task.id]) {
+        target = null;
+      }
+
+      if (!target && item.googleTaskId) {
+        try {
+          var fallbackListId = item.googleTaskListId || defaultListId;
+          var fetched = Tasks.Tasks.get(fallbackListId, item.googleTaskId);
+          if (fetched && fetched.id && !fetched.deleted && !removedTaskIds[fetched.id]) {
+            target = { task: fetched, listId: fallbackListId, listTitle: listTitleById[fallbackListId] || '' };
+            state.items.push(target);
+            state.byGoogleTaskId[fetched.id] = target;
+          }
+        } catch (ignore) {}
+      }
+
+      // 新規 insert 前に、同名の既存買い物タスクがあれば再利用して二重作成を防止
+      if (!target && isShoppingPayload) {
+        var normWantKey = normalizeShoppingTaskKey_(titleText);
+        if (normWantKey) {
+          for (var si = 0; si < state.items.length; si++) {
+            var cand = state.items[si];
+            if (!cand || !cand.task || !cand.task.id || removedTaskIds[cand.task.id]) continue;
+            var candCompleted = cand.task.status === 'completed';
+            if (!wantCompleted && candCompleted) continue;
+            var candNotes = cand.task.notes || '';
+            var candPidMatch = candNotes.match(/\[PAIRCAL_ID:([^\]]+)\]/);
+            if (candPidMatch && candPidMatch[1] && candPidMatch[1] !== item.id) continue;
+            if (normalizeShoppingTaskKey_(cand.task.title) === normWantKey) {
+              target = cand;
+              if (!candCompleted) break;
+            }
+          }
+        }
+      }
 
       if (target) {
         var remUpdatedMs = target.task.updated ? (Date.parse(target.task.updated) || 0) : 0;
@@ -974,12 +1049,14 @@ function syncGoogleTasks_(payload) {
             googleTaskId: target.task.id,
             googleTaskListId: target.listId
           };
+          cleanupDuplicatePairCalTasks_(item.id, target.task.id);
           continue;
         }
 
-        // 個人タスク⇔買い物タスクの種別変更時は、Google Tasks側のリスト（買い物リスト⇔マイタスク）も自動移動する
-        var needMoveToShopping = Boolean(isShoppingPayload && shoppingListId && target.listId !== shoppingListId);
-        var needMoveToDefault = Boolean(!isShoppingPayload && shoppingListId && target.listId === shoppingListId && defaultListId && defaultListId !== shoppingListId);
+        // 未完了タスクのみ：個人タスク⇔買い物タスクの種別変更時に Google Tasks 側のリストを自動移動
+        // （完了済みタスクを移動すると新 googleTaskId が発行され端末間で未完了分身を生むため移動しない）
+        var needMoveToShopping = Boolean(!wantCompleted && isShoppingPayload && shoppingListId && target.listId !== shoppingListId);
+        var needMoveToDefault = Boolean(!wantCompleted && !isShoppingPayload && shoppingListId && target.listId === shoppingListId && defaultListId && defaultListId !== shoppingListId);
         if (needMoveToShopping || needMoveToDefault) {
           var moveTargetListId = needMoveToShopping ? shoppingListId : defaultListId;
           var moveTaskRes = {
@@ -1004,10 +1081,12 @@ function syncGoogleTasks_(payload) {
             target.task = movedTask;
             target.listId = moveTargetListId;
             target.listTitle = listTitleById[moveTargetListId] || '';
+            state.byGoogleTaskId[movedTask.id] = target;
             pushedTaskMapping[item.id] = {
               googleTaskId: movedTask.id,
               googleTaskListId: moveTargetListId
             };
+            cleanupDuplicatePairCalTasks_(item.id, movedTask.id);
             continue;
           }
         }
@@ -1051,6 +1130,7 @@ function syncGoogleTasks_(payload) {
             googleTaskListId: target.listId
           };
         }
+        cleanupDuplicatePairCalTasks_(item.id, pushedTaskMapping[item.id].googleTaskId);
       } else {
         var insertListId = (isShoppingPayload && shoppingListId) ? shoppingListId : defaultListId;
         var newTaskRes = {
@@ -1066,11 +1146,13 @@ function syncGoogleTasks_(payload) {
         }
         var createdTask = Tasks.Tasks.insert(newTaskRes, insertListId);
         if (createdTask && createdTask.id) {
-          state.items.push({
+          var createdEntry = {
             task: createdTask,
             listId: insertListId,
             listTitle: listTitleById[insertListId] || ''
-          });
+          };
+          state.items.push(createdEntry);
+          state.byGoogleTaskId[createdTask.id] = createdEntry;
           pushedTaskMapping[item.id] = {
             googleTaskId: createdTask.id,
             googleTaskListId: insertListId
