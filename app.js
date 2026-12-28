@@ -327,7 +327,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.13',
+      version: 'v8.4.14',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -349,7 +349,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.13',
+      version: 'v8.4.14',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -705,16 +705,36 @@
     return okIdb;
   }
 
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const opts = controller ? Object.assign({}, options, { signal: controller.signal }) : options;
+      const res = await fetch(url, opts);
+      if (!res.ok) {
+        throw new Error(`通信エラー (${res.status})`);
+      }
+      return res;
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error(`通信がタイムアウトしました（${Math.round(timeoutMs / 1000)}秒）`);
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   /**
    * 買い物項目追加（ホーム／レシピ／チラシ）→ 裏でGoogle ToDo（買い物リスト）にも即時追加（#5修正）
    */
   async function syncAddedShoppingItemToGas(rawTitle) {
-    const clean = String(rawTitle || '').replace(/^[🛒🛍️]\s*/, '').trim();
+    const clean = String(rawTitle || '').replace(/^(?:🛒|🛍️?)\s*/, '').trim();
     if (!clean) return;
     const cur = loadHubConfig();
     if (!cur.gasUrl) return;
     try {
-      await fetch(cur.gasUrl, {
+      await fetchWithTimeout(cur.gasUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
@@ -723,7 +743,7 @@
           title: clean,
           notes: 'あしあとから追加'
         })
-      });
+      }, 20000);
     } catch (ignore) {}
   }
 
@@ -731,12 +751,12 @@
    * 買い物タスク完了（ホーム買い物タブ／ペアカレ内どちらでも）→ 冷蔵庫在庫へ即時自動反映
    */
   async function syncCompletedShoppingItemToFridge(rawTitle, taskId, listId) {
-    const clean = String(rawTitle || '').replace(/^[🛒🛍️]\s*/, '').trim();
+    const clean = String(rawTitle || '').replace(/^(?:🛒|🛍️?)\s*/, '').trim();
     if (!clean) return;
     const cur = loadHubConfig();
     if (!cur.gasUrl) return;
     try {
-      const res = await fetch(cur.gasUrl, {
+      const res = await fetchWithTimeout(cur.gasUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
@@ -746,7 +766,7 @@
           taskId: taskId || '',
           listId: listId || ''
         })
-      });
+      }, 25000);
       const data = await res.json();
       if (data && data.status === 'ok' && data.result && data.result.synced && data.result.item) {
         const it = data.result.item;
@@ -757,7 +777,7 @@
           `🥬 冷蔵庫に「${it.name}」を入れました（${it.category}${isNewLabel}）`,
           async () => {
             try {
-              await fetch(cur.gasUrl, {
+              await fetchWithTimeout(cur.gasUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                 body: JSON.stringify({
@@ -767,7 +787,7 @@
                   status: 'なし',
                   addToTask: false
                 })
-              });
+              }, 20000);
               reloadFrame('recipe');
               refreshGasSummaryCards(cur, true);
               showToast(`↩️ 冷蔵庫の「${it.name}」を取り消しました`);
@@ -1229,7 +1249,7 @@
     return !!(
       ev.isShoppingItem ||
       ev.taskCategory === 'shopping' ||
-      (ev.isTask && /[🛒🛍️]/.test(String(ev.title || '')))
+      (ev.isTask && /(?:🛒|🛍️?)/.test(String(ev.title || '')))
     );
   }
 
@@ -1293,9 +1313,39 @@
       }
       const curMs = Date.parse(cur.updatedAt || cur.deletedAt || cur.createdAt || '') || 0;
       const incMs = Date.parse(inc.updatedAt || inc.deletedAt || inc.createdAt || '') || 0;
-      if (incMs >= curMs) {
-        out[k] = inc;
+      const winner = incMs >= curMs ? inc : cur;
+      const loser = incMs >= curMs ? cur : inc;
+      const clearedTaskIds = winner.googleTaskSynced === true && !winner.googleTaskId && (!winner.googleTaskIds || Object.keys(winner.googleTaskIds).length === 0);
+      const clearedEventIds = winner.googleCalSynced === true && !winner.googleEventId && (!winner.googleEventIds || Object.keys(winner.googleEventIds).length === 0);
+      const mergedTaskIds = clearedTaskIds
+        ? undefined
+        : Object.assign({}, loser.googleTaskIds || {}, winner.googleTaskIds || {});
+      const mergedTaskListIds = clearedTaskIds
+        ? undefined
+        : Object.assign({}, loser.googleTaskListIds || {}, winner.googleTaskListIds || {});
+      const mergedEventIds = clearedEventIds
+        ? undefined
+        : Object.assign({}, loser.googleEventIds || {}, winner.googleEventIds || {});
+      const nextRec = Object.assign({}, winner);
+      if (mergedTaskIds && Object.keys(mergedTaskIds).length > 0) {
+        nextRec.googleTaskIds = mergedTaskIds;
+        if (!nextRec.googleTaskId) nextRec.googleTaskId = mergedTaskIds.partnerA || mergedTaskIds.partnerB || loser.googleTaskId;
+      } else if (!clearedTaskIds && !nextRec.googleTaskId && loser.googleTaskId) {
+        nextRec.googleTaskId = loser.googleTaskId;
       }
+      if (mergedTaskListIds && Object.keys(mergedTaskListIds).length > 0) {
+        nextRec.googleTaskListIds = mergedTaskListIds;
+        if (!nextRec.googleTaskListId) nextRec.googleTaskListId = mergedTaskListIds.partnerA || mergedTaskListIds.partnerB || loser.googleTaskListId;
+      } else if (!clearedTaskIds && !nextRec.googleTaskListId && loser.googleTaskListId) {
+        nextRec.googleTaskListId = loser.googleTaskListId;
+      }
+      if (mergedEventIds && Object.keys(mergedEventIds).length > 0) {
+        nextRec.googleEventIds = mergedEventIds;
+        if (!nextRec.googleEventId && loser.googleEventId) nextRec.googleEventId = loser.googleEventId;
+      } else if (!clearedEventIds && !nextRec.googleEventId && loser.googleEventId) {
+        nextRec.googleEventId = loser.googleEventId;
+      }
+      out[k] = nextRec;
     });
     return out;
   }
@@ -1401,7 +1451,7 @@
       .filter((e) => isShoppingEvent(e))
       .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')))
       .forEach((ev) => {
-        const cleanTitle = String(ev.title || '').replace(/^[🛒🛍️]\s*/, '').trim();
+        const cleanTitle = String(ev.title || '').replace(/^(?:🛒|🛍️?)\s*/, '').trim();
         if (!cleanTitle) return;
         const entry = {
           id: String(ev.id || ''),
@@ -2377,7 +2427,7 @@
       if (btn) btn.disabled = true;
       try {
         const qsInv = new URLSearchParams({ action: 'inventory', passcode: cfg.passcode });
-        const res = await fetch(cfg.gasUrl + '?' + qsInv.toString(), { method: 'GET' });
+        const res = await fetchWithTimeout(cfg.gasUrl + '?' + qsInv.toString(), { method: 'GET' }, 20000);
         const data = await res.json();
         if (data && data.status === 'ok' && Array.isArray(data.inventory)) {
           inv = data.inventory;
@@ -2453,8 +2503,8 @@
 
     // 速-1：直列2往復 → Promise.all で並列取得！
     const [batchRes, invRes] = await Promise.allSettled([
-      fetch(cfg.gasUrl + '?' + qsBatches.toString(), { method: 'GET' }).then((r) => r.json()),
-      fetch(cfg.gasUrl + '?' + qsInv.toString(), { method: 'GET' }).then((r) => r.json())
+      fetchWithTimeout(cfg.gasUrl + '?' + qsBatches.toString(), { method: 'GET' }, 20000).then((r) => r.json()),
+      fetchWithTimeout(cfg.gasUrl + '?' + qsInv.toString(), { method: 'GET' }, 20000).then((r) => r.json())
     ]);
 
     if (batchRes.status === 'fulfilled' && batchRes.value && batchRes.value.status === 'ok') {
@@ -2477,11 +2527,11 @@
       // 初回接続時のみ：本番スプレッドシートの旧結合カテゴリを9単一カテゴリへ自動正規化（冪等・安全）
       if (!localStorage.getItem(CAT_MIGRATED_FLAG)) {
         safeSetLs(CAT_MIGRATED_FLAG, '1');
-        fetch(cfg.gasUrl, {
+        fetchWithTimeout(cfg.gasUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ action: 'migrateLegacyCategories', passcode: cfg.passcode })
-        }).catch(() => { try { localStorage.removeItem(CAT_MIGRATED_FLAG); } catch (e) {} });
+        }, 25000).catch(() => { try { localStorage.removeItem(CAT_MIGRATED_FLAG); } catch (e) {} });
       }
     } else if (statusPill && statusPill.textContent === '同期中...') {
       if (countText) countText.textContent = 'タップして冷蔵庫を確認';
@@ -2575,7 +2625,7 @@
   }
 
   async function handleHomeAddShopping(title, opts = {}) {
-    const clean = String(title || '').replace(/^[🛒🛍️]\s*/, '').trim();
+    const clean = String(title || '').replace(/^(?:🛒|🛍️?)\s*/, '').trim();
     if (!clean) return;
     const cfg = loadHubConfig();
     const myPid = getActivePartnerId(cfg);
@@ -2644,7 +2694,7 @@
     const pStore = await loadPaircalStore(true);
     if (!pStore || !pStore.events || !pStore.events[id]) return;
     const targetKey = normalizeItemKey(pStore.events[id].title);
-    const title = String(pStore.events[id].title || '').replace(/^[🛒🛍️]\s*/, '').trim();
+    const title = String(pStore.events[id].title || '').replace(/^(?:🛒|🛍️?)\s*/, '').trim();
     const nowIso = new Date().toISOString();
     pStore.events[id].isCompleted = !!completed;
     pStore.events[id].googleTaskSynced = false;
@@ -2752,7 +2802,7 @@
   async function handleHomeDeleteShopping(id) {
     const pStore = await loadPaircalStore(true);
     if (!pStore || !pStore.events || !pStore.events[id]) return;
-    const title = String(pStore.events[id].title || 'この項目').replace(/^[🛒🛍️]\s*/, '').trim();
+    const title = String(pStore.events[id].title || 'この項目').replace(/^(?:🛒|🛍️?)\s*/, '').trim();
     const ok = await showHubConfirm(`買い物リストから「${title}」を消しますか？`, '消す');
     if (!ok) return;
     const nowIso = new Date().toISOString();
@@ -4410,7 +4460,7 @@
       const memoInp = document.getElementById('hubShopEditMemo');
       const chipsWrap = document.getElementById('hubShopEditPlaceChips');
 
-      if (titleInp) titleInp.value = String(ev.title || '').replace(/^[🛒🛍️]\s*/, '').trim();
+      if (titleInp) titleInp.value = String(ev.title || '').replace(/^(?:🛒|🛍️?)\s*/, '').trim();
       if (dateInp) dateInp.value = (ev.shoppingHasDate && ev.date) ? String(ev.date).slice(0, 10) : '';
       if (placeInp) placeInp.value = String(ev.shoppingPlace || '').trim();
       const rawMemo = String(ev.memo || '').replace(/\n?\[PAIRCAL_SHOPPING:[^\]]*\]/g, '').trim();
@@ -5181,22 +5231,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.13',
+        url: './gas/ashiato_main_gas.gs?v=8.4.14',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.13',
+        url: './gas/paircal_sync_gas.gs?v=8.4.14',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.13',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.14',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.13',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.14',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }

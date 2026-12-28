@@ -715,7 +715,7 @@
   function normalizeText(raw) {
     const base = String(raw || '')
       .replace(/^\s*(?:🛒|🛍️?|✅|☑️)\s*/g, '')
-      .replace(/[🛒🛍\uFE0F]/g, '')
+      .replace(/(?:🛒|🛍️?|\uFE0F)/g, '')
       .replace(/^\s*(?:\[[A-Za-z0-9]\]|【[A-Za-z0-9]】)\s*/g, '')
       .toLowerCase()
       .replace(/[\s\u3000]+/g, '')
@@ -755,7 +755,7 @@
   function stripFoodNoiseForMatch(raw) {
     return String(raw || '')
       .replace(/^(?:🛒|🛍️?|✅|☑️)\s*/g, '')
-      .replace(/[🛒🛍\uFE0F]/g, '')
+      .replace(/(?:🛒|🛍️?|\uFE0F)/g, '')
       .replace(/[（(][^）)]*[）)]/g, ' ')
       .replace(/[【\[][^】\]]*[】\]]/g, ' ')
       .replace(FOOD_QTY_PRICE_RE, ' ')
@@ -1005,13 +1005,34 @@
   // ============================================================
   // GAS API 通信
   // ============================================================
+  async function fetchWithTimeout_(url, options = {}, timeoutMs = 25000) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const opts = controller ? { ...options, signal: controller.signal } : options;
+      const res = await fetch(url, opts);
+      if (!res.ok) {
+        throw new Error(`サーバー通信エラー (${res.status})`);
+      }
+      return res;
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error(`通信がタイムアウトしました（${Math.round(timeoutMs / 1000)}秒）。電波を確認して再度お試しください`);
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async function apiGet(action, extraParams = {}) {
     const url = new URL(settings.apiUrl);
     url.searchParams.set('action', action);
     url.searchParams.set('passcode', settings.passcode);
     Object.entries(extraParams).forEach(([k, v]) => url.searchParams.set(k, String(v)));
 
-    const res = await fetch(url.toString(), { method: 'GET' });
+    const timeoutMs = (action === 'recipes' || action === 'bootstrap' || action === 'photos') ? 35000 : 25000;
+    const res = await fetchWithTimeout_(url.toString(), { method: 'GET' }, timeoutMs);
     const data = await res.json();
     if (data.status !== 'ok') {
       throw new Error(data.message || 'API通信エラー');
@@ -1023,27 +1044,7 @@
   let postQueueChain = Promise.resolve();
 
   function apiPost(action, payload = {}, retryCount = 0) {
-    const run = async () => {
-      const res = await fetch(settings.apiUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // GAS CORSプリフライト回避
-        body: JSON.stringify({
-          action,
-          passcode: settings.passcode,
-          ...payload
-        })
-      });
-      const data = await res.json();
-      if (data.status !== 'ok') {
-        const msg = String(data.message || 'API更新エラー');
-        if (retryCount < 2 && /ロック|lock|実行中/i.test(msg)) {
-          await new Promise(r => setTimeout(r, 900 + retryCount * 700));
-          return apiPostRaw_(action, payload, retryCount + 1);
-        }
-        throw new Error(msg);
-      }
-      return data;
-    };
+    const run = async () => apiPostRaw_(action, payload, retryCount);
 
     const next = postQueueChain.then(run, run);
     postQueueChain = next.catch(() => {});
@@ -1051,15 +1052,17 @@
   }
 
   async function apiPostRaw_(action, payload = {}, retryCount = 0) {
-    const res = await fetch(settings.apiUrl, {
+    const isHeavyAi = action === 'scanReceipt' || action === 'suggestTonight' || action === 'voiceCommand' || action === 'analyzeReceiptsBatch';
+    const timeoutMs = isHeavyAi ? 60000 : 25000;
+    const res = await fetchWithTimeout_(settings.apiUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // GAS CORSプリフライト回避
       body: JSON.stringify({
         action,
         passcode: settings.passcode,
         ...payload
       })
-    });
+    }, timeoutMs);
     const data = await res.json();
     if (data.status !== 'ok') {
       const msg = String(data.message || 'API更新エラー');

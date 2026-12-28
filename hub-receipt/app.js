@@ -427,7 +427,27 @@
     if (ov) ov.hidden = !show;
   }
 
-  // --- API通信 ---
+  // --- API通信（タイムアウト＆ステータス保護付き） ---
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const opts = controller ? Object.assign({}, options, { signal: controller.signal }) : options;
+      const res = await fetch(url, opts);
+      if (!res.ok) {
+        throw new Error(`サーバー通信エラー (${res.status})`);
+      }
+      return res;
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error(`通信がタイムアウトしました（${Math.round(timeoutMs / 1000)}秒）。電波を確認して再度お試しください`);
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async function apiGet(action, params = {}) {
     state.config = loadConfig();
     if (!state.config.apiUrl) throw new Error('GAS URLが未設定です');
@@ -437,7 +457,7 @@
       owner: state.config.owner
     }, params));
     const sep = state.config.apiUrl.includes('?') ? '&' : '?';
-    const res = await fetch(state.config.apiUrl + sep + qs.toString(), { method: 'GET' });
+    const res = await fetchWithTimeout(state.config.apiUrl + sep + qs.toString(), { method: 'GET' }, 25000);
     const data = await res.json();
     if (!data || data.status === 'error') {
       throw new Error((data && data.message) || '通信エラーが発生しました');
@@ -448,7 +468,8 @@
   async function apiPost(action, body = {}) {
     state.config = loadConfig();
     if (!state.config.apiUrl) throw new Error('GAS URLが未設定です');
-    const res = await fetch(state.config.apiUrl, {
+    const timeoutMs = (action === 'analyzeReceiptsBatch' || action === 'scanReceipt') ? 90000 : 30000;
+    const res = await fetchWithTimeout(state.config.apiUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(Object.assign({
@@ -456,7 +477,7 @@
         passcode: state.config.passcode,
         owner: state.config.owner
       }, body))
-    });
+    }, timeoutMs);
     const data = await res.json();
     if (!data || data.status === 'error') {
       throw new Error((data && data.message) || 'サーバーエラーが発生しました');

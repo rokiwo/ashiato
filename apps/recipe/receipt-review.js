@@ -125,14 +125,33 @@
   let bannerEl = null;
   let modalEl = null;
 
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const opts = controller ? Object.assign({}, options, { signal: controller.signal }) : options;
+      const res = await fetch(url, opts);
+      if (!res.ok) throw new Error('サーバー通信エラー (' + res.status + ')');
+      return res;
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error('通信がタイムアウトしました（' + Math.round(timeoutMs / 1000) + '秒）');
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async function fetchFridgeReviews() {
     const s = getSettings();
     if (!s.apiUrl || !s.passcode) return;
     try {
       const sep = s.apiUrl.includes('?') ? '&' : '?';
-      const res = await fetch(
+      const res = await fetchWithTimeout(
         s.apiUrl + sep + 'action=fridgeReviewBatches&passcode=' + encodeURIComponent(s.passcode),
-        { method: 'GET' }
+        { method: 'GET' },
+        20000
       );
       const data = await res.json();
       if (!data || data.status !== 'ok') return;
@@ -162,7 +181,7 @@
     renderModal();
     try {
       const s = getSettings();
-      const res = await fetch(s.apiUrl, {
+      const res = await fetchWithTimeout(s.apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
@@ -172,7 +191,7 @@
           fridgeItems: b.fridgeItems || [],
           matchedTasks: b.matchedTasks || []
         })
-      });
+      }, 30000);
       const data = await res.json();
       if (!data || data.status !== 'ok') {
         throw new Error((data && data.message) || '反映に失敗しました');
@@ -214,7 +233,7 @@
     renderModal();
     try {
       const s = getSettings();
-      await fetch(s.apiUrl, {
+      const res = await fetchWithTimeout(s.apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
@@ -222,7 +241,11 @@
           passcode: s.passcode,
           batchId: b.batchId
         })
-      });
+      }, 25000);
+      const data = await res.json().catch(() => ({ status: 'ok' }));
+      if (data && data.status === 'error') {
+        throw new Error(data.message || '破棄に失敗しました');
+      }
       batches.splice(bIdx, 1);
       updateBanner();
       isBusy = false;

@@ -139,29 +139,53 @@ function doPost(e) {
     }
 
     if (action === 'sync') {
-      // ⚡ 買い物リスト・タスク専用高速モード（カレンダー読込を丸ごとスキップして約1〜2秒で完了！）
-      if (body.tasksOnly) {
-        var fastTaskRes = syncGoogleTasks_(body);
-        return jsonResponse_({
-          ok: true,
-          tasksOnly: true,
-          pushedMapping: {},
-          remoteEvents: [],
-          tasksSupported: fastTaskRes.tasksSupported,
-          pushedTaskMapping: fastTaskRes.pushedTaskMapping,
-          remoteTasks: fastTaskRes.remoteTasks,
-          tasksError: fastTaskRes.tasksError || null
-        });
+      var hasWrites = Boolean(
+        (Array.isArray(body.upserts) && body.upserts.length > 0) ||
+        (Array.isArray(body.deletions) && body.deletions.length > 0) ||
+        (Array.isArray(body.taskUpserts) && body.taskUpserts.length > 0) ||
+        (Array.isArray(body.taskDeletions) && body.taskDeletions.length > 0)
+      );
+      var syncLock = null;
+      var lockAcquired = false;
+      try {
+        if (typeof LockService !== 'undefined' && LockService && typeof LockService.getScriptLock === 'function') {
+          syncLock = LockService.getScriptLock();
+          lockAcquired = syncLock.tryLock(hasWrites ? 10000 : 4000);
+          if (!lockAcquired && hasWrites) {
+            return jsonResponse_({
+              ok: false,
+              error: '別の同期処理が実行中です。数秒後に自動で再同期します。'
+            });
+          }
+        }
+        // ⚡ 買い物リスト・タスク専用高速モード（カレンダー読込を丸ごとスキップして約1〜2秒で完了！）
+        if (body.tasksOnly) {
+          var fastTaskRes = syncGoogleTasks_(body);
+          return jsonResponse_({
+            ok: true,
+            tasksOnly: true,
+            pushedMapping: {},
+            remoteEvents: [],
+            tasksSupported: fastTaskRes.tasksSupported,
+            pushedTaskMapping: fastTaskRes.pushedTaskMapping,
+            remoteTasks: fastTaskRes.remoteTasks,
+            tasksError: fastTaskRes.tasksError || null
+          });
+        }
+        var result = syncCalendarEvents_(body);
+        if (result && result.ok && body.syncTasks) {
+          var taskRes = syncGoogleTasks_(body);
+          result.tasksSupported = taskRes.tasksSupported;
+          result.pushedTaskMapping = taskRes.pushedTaskMapping;
+          result.remoteTasks = taskRes.remoteTasks;
+          result.tasksError = taskRes.tasksError || null;
+        }
+        return jsonResponse_(result);
+      } finally {
+        if (lockAcquired && syncLock) {
+          try { syncLock.releaseLock(); } catch (ignore) {}
+        }
       }
-      var result = syncCalendarEvents_(body);
-      if (result && result.ok && body.syncTasks) {
-        var taskRes = syncGoogleTasks_(body);
-        result.tasksSupported = taskRes.tasksSupported;
-        result.pushedTaskMapping = taskRes.pushedTaskMapping;
-        result.remoteTasks = taskRes.remoteTasks;
-        result.tasksError = taskRes.tasksError || null;
-      }
-      return jsonResponse_(result);
     }
 
     return jsonResponse_({ ok: false, error: 'Unknown action: ' + action });

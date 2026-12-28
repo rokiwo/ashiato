@@ -805,7 +805,7 @@ const GAS_INGREDIENT_SYNONYMS = [
 function normalizeText_(raw) {
   let s = String(raw || '')
     .replace(/^(?:🛒|🛍️?|✅|☑️)\s*/g, '')
-    .replace(/[🛒🛍\uFE0F]/g, '')
+    .replace(/(?:🛒|🛍️?|\uFE0F)/g, '')
     .toLowerCase()
     .replace(/[\s\u3000]+/g, '')
     .replace(/[（(][^）)]*[）)]/g, '')
@@ -935,7 +935,7 @@ const SAFE_SHORT_FOOD_PREFIX_RE_ = /^(?:新|しん|生|なま|長|なが|白|し
 function cleanDisplayFoodName_(raw) {
   let s = String(raw || '')
     .replace(/^(?:🛒|🛍️?|✅|☑️)\s*/g, '')
-    .replace(/[🛒🛍\uFE0F]/g, '')
+    .replace(/(?:🛒|🛍️?|\uFE0F)/g, '')
     .replace(/[（(][^）)]*[）)]/g, ' ')
     .replace(/[【\[][^】\]]*[】\]]/g, ' ')
     .replace(FOOD_QTY_PRICE_RE_, ' ')
@@ -948,7 +948,7 @@ function cleanDisplayFoodName_(raw) {
 function stripFoodNoiseForMatch_(raw) {
   return String(raw || '')
     .replace(/^(?:🛒|🛍️?|✅|☑️)\s*/g, '')
-    .replace(/[🛒🛍\uFE0F]/g, '')
+    .replace(/(?:🛒|🛍️?|\uFE0F)/g, '')
     .replace(/[（(][^）)]*[）)]/g, ' ')
     .replace(/[【\[][^】\]]*[】\]]/g, ' ')
     .replace(FOOD_QTY_PRICE_RE_, ' ')
