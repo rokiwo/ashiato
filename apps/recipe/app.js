@@ -2305,6 +2305,7 @@
         window.parent.postMessage({
           type: 'life-hub:recipe-updated',
           tasks: state.tasks || [],
+          mealLogs: state.mealLogs || [],
           inStockCount,
           totalCount: (state.inventory || []).length
         }, '*');
@@ -4934,6 +4935,14 @@
           if (btn) btn.click();
         } else if (msg.action === 'switch-tab' && msg.tab) {
           switchTab(msg.tab, false);
+        } else if (msg.action === 'open-recipe') {
+          switchTab('meals', false);
+          const targetId = String(msg.recipeId || '').trim();
+          const targetTitle = String(msg.title || '').trim();
+          const rec = (state.recipes || []).find(r => r && ((targetId && r.id === targetId) || (targetTitle && r.title === targetTitle)));
+          if (rec) {
+            setTimeout(() => openRecipeSheet(rec), 60);
+          }
         } else if (msg.action === 'open-settings') {
           openSettingsSheet();
         } else if (msg.action === 'open-fridge-init') {

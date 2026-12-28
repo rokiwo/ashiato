@@ -327,7 +327,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.14',
+      version: 'v8.4.15',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -349,7 +349,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.14',
+      version: 'v8.4.15',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -2464,6 +2464,269 @@
     }
   }
 
+  const HUB_MEAL_LOGS_CACHE_KEY = 'ashiato_meal_logs_cache_v1';
+  let cachedMealLogs = null;
+  let cachedRecipesList = null;
+  const hubMealPhotoCache = {};
+  let recipePhotoDbPromise = null;
+
+  function openRecipePhotoDb() {
+    if (recipePhotoDbPromise) return recipePhotoDbPromise;
+    recipePhotoDbPromise = new Promise((resolve) => {
+      if (typeof indexedDB === 'undefined') { resolve(null); return; }
+      try {
+        const req = indexedDB.open('FridgeSyncPhotoDB', 2);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos');
+          if (!db.objectStoreNames.contains('state')) db.createObjectStore('state');
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (ignore) {
+        resolve(null);
+      }
+    });
+    return recipePhotoDbPromise;
+  }
+
+  async function readRecipeAppStateCache() {
+    let idbState = null;
+    try {
+      const db = await openRecipePhotoDb();
+      if (db && db.objectStoreNames.contains('state')) {
+        idbState = await new Promise((resolve) => {
+          try {
+            const tx = db.transaction('state', 'readonly');
+            const req = tx.objectStore('state').get('app_state_v1');
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => resolve(null);
+          } catch (ignore) {
+            resolve(null);
+          }
+        });
+      }
+    } catch (ignore) {}
+
+    let lsState = null;
+    try {
+      const raw = localStorage.getItem('oishikattaFridge.cache.v1');
+      if (raw) lsState = JSON.parse(raw);
+    } catch (ignore) {}
+
+    let hubMealState = null;
+    try {
+      const rawM = localStorage.getItem(HUB_MEAL_LOGS_CACHE_KEY);
+      if (rawM) hubMealState = JSON.parse(rawM);
+    } catch (ignore) {}
+
+    const recipes = (Array.isArray(cachedRecipesList) && cachedRecipesList.length > 0)
+      ? cachedRecipesList
+      : (idbState && Array.isArray(idbState.recipes) && idbState.recipes.length > 0)
+        ? idbState.recipes
+        : (lsState && Array.isArray(lsState.recipes) ? lsState.recipes : []);
+
+    let mealLogs = Array.isArray(cachedMealLogs) ? cachedMealLogs : null;
+    if (!mealLogs) {
+      const candidates = [
+        { items: hubMealState && Array.isArray(hubMealState.mealLogs) ? hubMealState.mealLogs : null, ts: Number((hubMealState && hubMealState.updatedAt) || 0) },
+        { items: idbState && Array.isArray(idbState.mealLogs) ? idbState.mealLogs : null, ts: Date.parse((idbState && (idbState.lastSyncedAt || idbState.savedAt)) || '') || 0 },
+        { items: lsState && Array.isArray(lsState.mealLogs) ? lsState.mealLogs : null, ts: Date.parse((lsState && (lsState.lastSyncedAt || lsState.savedAt)) || '') || 0 }
+      ].filter((c) => Array.isArray(c.items));
+      candidates.sort((a, b) => b.ts - a.ts);
+      mealLogs = candidates.length > 0 ? candidates[0].items : [];
+    }
+    return { mealLogs, recipes };
+  }
+
+  async function readRecipePhotoFromIdb(fid) {
+    if (!fid) return '';
+    if (hubMealPhotoCache[fid]) return hubMealPhotoCache[fid];
+    try {
+      const db = await openRecipePhotoDb();
+      if (!db || !db.objectStoreNames.contains('photos')) return '';
+      const val = await new Promise((resolve) => {
+        try {
+          const tx = db.transaction('photos', 'readonly');
+          const req = tx.objectStore('photos').get(fid);
+          req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : '');
+          req.onerror = () => resolve('');
+        } catch (ignore) {
+          resolve('');
+        }
+      });
+      if (val) hubMealPhotoCache[fid] = val;
+      return val;
+    } catch (ignore) {
+      return '';
+    }
+  }
+
+  async function saveRecipePhotoToIdb(fid, dataUrl) {
+    if (!fid || !dataUrl) return;
+    hubMealPhotoCache[fid] = dataUrl;
+    try {
+      const db = await openRecipePhotoDb();
+      if (!db || !db.objectStoreNames.contains('photos')) return;
+      const tx = db.transaction('photos', 'readwrite');
+      tx.objectStore('photos').put(dataUrl, fid);
+    } catch (ignore) {}
+  }
+
+  function findLinkedRecipeForMeal(meal, recipes) {
+    if (!meal || !Array.isArray(recipes) || recipes.length === 0) return null;
+    const rid = String(meal.recipeId || '').trim();
+    if (rid) {
+      const byId = recipes.find((r) => r && String(r.id || '').trim() === rid);
+      if (byId) return byId;
+    }
+    const titleKey = normalizeItemKey(meal.title || '');
+    if (titleKey) {
+      return recipes.find((r) => r && normalizeItemKey(r.title || '') === titleKey) || null;
+    }
+    return null;
+  }
+
+  function extractRecipePhotoMeta(recipe) {
+    if (!recipe) return { src: '', gasFileId: '' };
+    const url = String(recipe.photoUrl || '').trim();
+    const fid = String(recipe.photoFileId || '').trim();
+    if (url && (url.startsWith('data:image/') || url.startsWith('https://') || url.startsWith('http://'))) {
+      return { src: url, gasFileId: '' };
+    }
+    const id = fid || (url.startsWith('gas-photo://') ? url.replace('gas-photo://', '').trim() : '');
+    if (id) {
+      return { src: hubMealPhotoCache[id] || '', gasFileId: id };
+    }
+    return { src: '', gasFileId: '' };
+  }
+
+  function formatMealSlotLabel(slot) {
+    const s = String(slot || '').trim();
+    if (s === '朝') return '🌅 朝';
+    if (s === '昼') return '☀️ 昼';
+    if (s === '夜') return '🌙 夜';
+    if (s === 'おやつ') return '🍰 おやつ';
+    if (s === '弁当') return '🍱 弁当';
+    return s ? `🍽️ ${s}` : '📅 今日';
+  }
+
+  async function renderTodayPlannedMealsCard(mealLogsOverride, recipesOverride) {
+    const bodyEl = document.getElementById('dashTodayMealsBody');
+    const metaEl = document.getElementById('dashTodayMealsMeta');
+    if (!bodyEl) return;
+
+    const cached = await readRecipeAppStateCache();
+    const mealLogs = Array.isArray(mealLogsOverride) ? mealLogsOverride : cached.mealLogs;
+    let recipes = Array.isArray(recipesOverride) && recipesOverride.length > 0 ? recipesOverride : cached.recipes;
+
+    const today = todayYmd();
+    const slotOrder = { '朝': 0, '昼': 1, '弁当': 2, 'おやつ': 3, '夜': 4 };
+    const todayPlanned = (Array.isArray(mealLogs) ? mealLogs : [])
+      .filter((m) => m && m.status === 'planned' && String(m.date || '').slice(0, 10) === today)
+      .sort((a, b) => {
+        const sa = Object.prototype.hasOwnProperty.call(slotOrder, a.mealSlot) ? slotOrder[a.mealSlot] : 9;
+        const sb = Object.prototype.hasOwnProperty.call(slotOrder, b.mealSlot) ? slotOrder[b.mealSlot] : 9;
+        if (sa !== sb) return sa - sb;
+        return String(a.updatedAt || '').localeCompare(String(b.updatedAt || ''));
+      });
+
+    if (metaEl) {
+      metaEl.textContent = todayPlanned.length > 0 ? `${todayPlanned.length}品` : '未登録';
+    }
+
+    if (todayPlanned.length === 0) {
+      bodyEl.innerHTML = `
+        <button type="button" class="dash-meals-empty" data-open-meals="1">
+          <span>今日作る予定はまだありません（タップして登録）</span>
+          <span style="flex:0 0 auto;color:#EA580C;font-weight:900;">登録 ›</span>
+        </button>
+      `;
+      return;
+    }
+
+    // レシピ一覧が未取得なら裏で1回だけ取得して写真紐付けできるようにする
+    if (recipes.length === 0) {
+      const cfg = loadHubConfig();
+      if (cfg.gasUrl) {
+        try {
+          const qsRec = new URLSearchParams({ action: 'recipes', passcode: cfg.passcode });
+          const rRes = await fetchWithTimeout(cfg.gasUrl + '?' + qsRec.toString(), { method: 'GET' }, 25000);
+          const rData = await rRes.json();
+          if (rData && rData.status === 'ok' && Array.isArray(rData.recipes)) {
+            recipes = rData.recipes;
+            cachedRecipesList = recipes;
+          }
+        } catch (ignore) {}
+      }
+    }
+
+    // まずローカルIDBキャッシュから該当写真を読み込み
+    const tiles = await Promise.all(todayPlanned.map(async (m) => {
+      const rec = findLinkedRecipeForMeal(m, recipes);
+      const photoMeta = extractRecipePhotoMeta(rec);
+      let src = photoMeta.src;
+      if (!src && photoMeta.gasFileId) {
+        src = await readRecipePhotoFromIdb(photoMeta.gasFileId);
+      }
+      return {
+        meal: m,
+        recipe: rec,
+        src,
+        gasFileId: photoMeta.gasFileId,
+        emoji: (rec && rec.emoji) || '🍽️'
+      };
+    }));
+
+    const stripCls = tiles.length === 1 ? 'count-1' : (tiles.length === 2 ? 'count-2' : '');
+    bodyEl.innerHTML = `<div class="dash-meals-strip ${stripCls}">${tiles.map((t) => {
+      const title = String(t.meal.title || (t.recipe && t.recipe.title) || '料理').trim();
+      const slotLbl = formatMealSlotLabel(t.meal.mealSlot);
+      const rid = (t.recipe && t.recipe.id) || t.meal.recipeId || '';
+      const hasPhoto = Boolean(t.src);
+      const imgHtml = hasPhoto
+        ? `<img src="${escapeHtml(t.src)}" alt="${escapeHtml(title)}" loading="lazy" />`
+        : (t.gasFileId
+          ? `<img data-hub-meal-photo-id="${escapeHtml(t.gasFileId)}" alt="${escapeHtml(title)}" style="display:none;" /><span class="dash-meal-tile-fallback"><span class="dash-meal-tile-emoji">${escapeHtml(t.emoji)}</span></span>`
+          : `<span class="dash-meal-tile-fallback"><span class="dash-meal-tile-emoji">${escapeHtml(t.emoji)}</span></span>`);
+      return `
+        <button type="button" class="dash-meal-tile ${hasPhoto ? '' : 'no-photo'}" data-meal-recipe-id="${escapeHtml(rid)}" data-meal-title="${escapeHtml(title)}" title="${escapeHtml(title)}">
+          ${imgHtml}
+          <span class="dash-meal-tile-slot">${escapeHtml(slotLbl)}</span>
+          <span class="dash-meal-tile-caption">${escapeHtml(title)}</span>
+        </button>
+      `;
+    }).join('')}</div>`;
+
+    // ローカルIDBに未キャッシュのGAS写真があれば、一括取得して即座に表示＆IDB保存
+    const missingIds = Array.from(new Set(tiles.filter((t) => !t.src && t.gasFileId).map((t) => t.gasFileId)));
+    if (missingIds.length > 0) {
+      const cfg = loadHubConfig();
+      if (cfg.gasUrl) {
+        try {
+          const qsPh = new URLSearchParams({ action: 'photos', passcode: cfg.passcode, ids: missingIds.join(',') });
+          const pRes = await fetchWithTimeout(cfg.gasUrl + '?' + qsPh.toString(), { method: 'GET' }, 25000);
+          const pData = await pRes.json();
+          const photoMap = (pData && pData.status === 'ok' && pData.photos) ? pData.photos : {};
+          Object.entries(photoMap).forEach(([fid, dataUrl]) => {
+            if (!dataUrl || typeof dataUrl !== 'string') return;
+            void saveRecipePhotoToIdb(fid, dataUrl);
+            bodyEl.querySelectorAll(`img[data-hub-meal-photo-id="${CSS.escape(fid)}"]`).forEach((imgEl) => {
+              imgEl.src = dataUrl;
+              imgEl.style.display = 'block';
+              const tileEl = imgEl.closest('.dash-meal-tile');
+              if (tileEl) {
+                tileEl.classList.remove('no-photo');
+                const fb = tileEl.querySelector('.dash-meal-tile-fallback');
+                if (fb) fb.style.display = 'none';
+              }
+            });
+          });
+        } catch (ignore) {}
+      }
+    }
+  }
+
   function renderFridgeCountFromCache() {
     const statusPill = document.getElementById('dashFridgeStatusPill');
     const countText = document.getElementById('dashFridgeCountText');
@@ -2481,8 +2744,9 @@
     const statusPill = document.getElementById('dashFridgeStatusPill');
     const countText = document.getElementById('dashFridgeCountText');
 
-    // 速-1：ローカルキャッシュから0.01秒で在庫数を先出し表示
+    // 速-1：ローカルキャッシュから0.01秒で在庫数＆今日作る予定を先出し表示
     renderFridgeCountFromCache();
+    void renderTodayPlannedMealsCard();
 
     // 速-2：30秒クールダウンでタブ往復ごとのムダなGAS再通信をカット
     const now = Date.now();
@@ -2500,15 +2764,27 @@
       action: 'inventory',
       passcode: cfg.passcode
     });
+    const qsMeals = new URLSearchParams({
+      action: 'mealLogs',
+      passcode: cfg.passcode
+    });
 
-    // 速-1：直列2往復 → Promise.all で並列取得！
-    const [batchRes, invRes] = await Promise.allSettled([
+    // 速-1：並列取得（レシート・冷蔵庫在庫・今日作る予定）！
+    const [batchRes, invRes, mealRes] = await Promise.allSettled([
       fetchWithTimeout(cfg.gasUrl + '?' + qsBatches.toString(), { method: 'GET' }, 20000).then((r) => r.json()),
-      fetchWithTimeout(cfg.gasUrl + '?' + qsInv.toString(), { method: 'GET' }, 20000).then((r) => r.json())
+      fetchWithTimeout(cfg.gasUrl + '?' + qsInv.toString(), { method: 'GET' }, 20000).then((r) => r.json()),
+      fetchWithTimeout(cfg.gasUrl + '?' + qsMeals.toString(), { method: 'GET' }, 20000).then((r) => r.json())
     ]);
 
     if (batchRes.status === 'fulfilled' && batchRes.value && batchRes.value.status === 'ok') {
       updatePendingReceiptBadge((batchRes.value.batches || []).length);
+    }
+
+    if (mealRes.status === 'fulfilled' && mealRes.value && mealRes.value.status === 'ok') {
+      const meals = Array.isArray(mealRes.value.mealLogs) ? mealRes.value.mealLogs : [];
+      cachedMealLogs = meals;
+      safeSetLs(HUB_MEAL_LOGS_CACHE_KEY, JSON.stringify({ mealLogs: meals, updatedAt: Date.now() }));
+      void renderTodayPlannedMealsCard(meals);
     }
 
     if (invRes.status === 'fulfilled' && invRes.value && invRes.value.status === 'ok') {
@@ -3245,6 +3521,11 @@
         const statusPill = document.getElementById('dashFridgeStatusPill');
         if (countText) countText.textContent = `在庫あり ${msg.inStockCount}品（登録マスタ ${msg.totalCount || msg.inStockCount}品）`;
         if (statusPill) statusPill.textContent = '最新';
+      }
+      if (Array.isArray(msg.mealLogs)) {
+        cachedMealLogs = msg.mealLogs;
+        safeSetLs(HUB_MEAL_LOGS_CACHE_KEY, JSON.stringify({ mealLogs: msg.mealLogs, updatedAt: Date.now() }));
+        if (currentTab === 'home') void renderTodayPlannedMealsCard(msg.mealLogs);
       }
     }
   });
@@ -4306,6 +4587,30 @@
     const dashShoppingCard = document.getElementById('dashShoppingCard');
     if (dashShoppingCard) dashShoppingCard.addEventListener('click', () => switchHomeSubTab('shopping'));
 
+    const dashOpenMealsBtn = document.getElementById('dashOpenMealsBtn');
+    if (dashOpenMealsBtn) {
+      dashOpenMealsBtn.addEventListener('click', () => {
+        sendToFrame('recipe', { type: 'hub:recipe-action', action: 'switch-tab', tab: 'meals' }, true);
+      });
+    }
+    const dashTodayMealsBody = document.getElementById('dashTodayMealsBody');
+    if (dashTodayMealsBody) {
+      dashTodayMealsBody.addEventListener('click', (e) => {
+        const tile = e.target.closest('.dash-meal-tile');
+        if (tile) {
+          const rid = tile.dataset.mealRecipeId || '';
+          const title = tile.dataset.mealTitle || '';
+          if (rid || title) {
+            sendToFrame('recipe', { type: 'hub:recipe-action', action: 'open-recipe', recipeId: rid, title }, true);
+            return;
+          }
+        }
+        if (e.target.closest('[data-open-meals]') || tile) {
+          sendToFrame('recipe', { type: 'hub:recipe-action', action: 'switch-tab', tab: 'meals' }, true);
+        }
+      });
+    }
+
     const dashBudgetTapArea = document.getElementById('dashBudgetTapArea');
     if (dashBudgetTapArea) dashBudgetTapArea.addEventListener('click', () => switchTab('kakeibo'));
     document.querySelectorAll('[data-budget-scope]').forEach((btn) => {
@@ -5231,22 +5536,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.14',
+        url: './gas/ashiato_main_gas.gs?v=8.4.15',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.14',
+        url: './gas/paircal_sync_gas.gs?v=8.4.15',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.14',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.15',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.14',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.15',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }
