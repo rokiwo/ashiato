@@ -327,7 +327,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.15',
+      version: 'v8.4.16',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -349,7 +349,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.15',
+      version: 'v8.4.16',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -2381,12 +2381,13 @@
       '   - 🍳 普通くらい（15〜30分）：1〜2案',
       '   - 🍲 じっくり（30分〜）：1〜2案',
       '3. 各案は「料理名・調理時間・使う食材・一言ポイント」をスマホで見やすく提示し、最後に「気になる案や気分の希望があれば教えてください！決まったら『OK』『これにする』と教えてください」と添えてください。',
-      '※この段階ではまだ画像や登録用コードブロックは生成せず、ユーザーからのOK（決定）を待ってください。',
+      '※この段階ではまだ画像・レシピ全体・登録用コードブロックは生成せず、ユーザーからのOK（決定）を待ってください。',
       '',
-      '■ ステップ2：ユーザーからOKが出たら「完成画像」と「登録用コードブロック」を生成',
-      'ユーザーからOK（「これでOK」「それにする」「決定」「登録して」など）が出たら、次の2つをまとめて生成してください：',
-      '1. その料理の美味しそうな完成イメージ画像を1枚生成する（料理写真風）',
-      '2. 合わせ調味料（2種類以上）は必ず【A】（2組目は【B】）でグループ化し、アプリ（あしあと／レシピ帳）の「📋 コピーから即登録」へそのまま貼り付けて登録できる下記の ```text コードブロック1つだけを厳守して出力する：',
+      '■ ステップ2：ユーザーからOKが出たら「①画像」「②レシピ全体」「③登録用コードブロック」をこの順番で出力',
+      'ユーザーからOK（「これでOK」「それにする」「決定」「登録して」など）が出たら、必ず次の3つをこの順番でまとめて出力してください：',
+      '1. 【画像】その料理の美味しそうな完成イメージ画像を1枚生成する（料理写真風）',
+      '2. 【レシピ全体】スマホで見やすい通常形式で、料理名・調理時間・人数・材料（合わせ調味料は【A】【B】でグループ化）・詳しい作り方・美味しく作るコツを分かりやすく書く',
+      '3. 【登録用コードブロック】アプリ（あしあと／レシピ帳）の「📋 コピーから即登録」へそのまま貼り付けて登録できるよう、最後に下記の ```text コードブロック1つだけを厳守して出力する：',
       '',
       '```text',
       '# [レシピ帳] （料理名）',
@@ -5536,22 +5537,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.15',
+        url: './gas/ashiato_main_gas.gs?v=8.4.16',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.15',
+        url: './gas/paircal_sync_gas.gs?v=8.4.16',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.15',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.16',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.15',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.16',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }
