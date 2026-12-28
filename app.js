@@ -327,7 +327,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.12',
+      version: 'v8.4.13',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -349,7 +349,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.12',
+      version: 'v8.4.13',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -2766,6 +2766,67 @@
     showToast('買い物アイテムを削除しました');
   }
 
+  const SHOPPING_FAST_POLL_MS = 15000;
+  const SHOPPING_FAST_SYNC_COOLDOWN_MS = 4000;
+  let shoppingFastPollTimer = null;
+  let lastFastShoppingSyncAt = 0;
+  let shoppingSyncBusyTimer = null;
+
+  function setShoppingSyncBusy(isBusy) {
+    clearTimeout(shoppingSyncBusyTimer);
+    const pill = document.getElementById('homeShopQuickSyncBtn');
+    const bottomBtn = document.getElementById('homeShopSyncBtn');
+    if (pill) {
+      pill.classList.toggle('syncing', !!isBusy);
+      pill.textContent = isBusy ? '⏳ 同期中' : '🔄 更新';
+    }
+    if (bottomBtn) {
+      bottomBtn.textContent = isBusy ? '⏳ 同期中...' : '🔄 最新化';
+    }
+    if (isBusy) {
+      shoppingSyncBusyTimer = setTimeout(() => {
+        setShoppingSyncBusy(false);
+      }, 6500);
+    }
+  }
+
+  function triggerFastShoppingSync(force = false) {
+    const now = Date.now();
+    if (!force && lastFastShoppingSyncAt && (now - lastFastShoppingSyncAt) < SHOPPING_FAST_SYNC_COOLDOWN_MS) {
+      return false;
+    }
+    lastFastShoppingSyncAt = now;
+    setShoppingSyncBusy(true);
+    warmStartPaircalInBackground();
+    sendToFrame('paircal', { type: 'hub:paircal-action', action: 'sync-tasks-now' }, false);
+    return true;
+  }
+
+  function updateShoppingFastPollTimer() {
+    const shouldPoll = (
+      currentTab === 'home' &&
+      currentHomeSub === 'shopping' &&
+      typeof document !== 'undefined' &&
+      document.visibilityState === 'visible'
+    );
+    if (!shouldPoll) {
+      if (shoppingFastPollTimer) {
+        clearInterval(shoppingFastPollTimer);
+        shoppingFastPollTimer = null;
+      }
+      return;
+    }
+    if (!shoppingFastPollTimer) {
+      shoppingFastPollTimer = setInterval(() => {
+        if (currentTab !== 'home' || currentHomeSub !== 'shopping' || document.visibilityState !== 'visible') {
+          updateShoppingFastPollTimer();
+          return;
+        }
+        triggerFastShoppingSync(false);
+      }, SHOPPING_FAST_POLL_MS);
+    }
+  }
+
   // =========================================================
   // ホームサブタブ切替（今日 / タスク / 買い物）
   // =========================================================
@@ -2783,6 +2844,10 @@
     });
     const dash = document.getElementById('homeDashboard');
     if (dash) dash.scrollTop = 0;
+    updateShoppingFastPollTimer();
+    if (subKey === 'shopping' || subKey === 'tasks') {
+      triggerFastShoppingSync(false);
+    }
   }
 
   // =========================================================
@@ -2911,6 +2976,12 @@
       refreshCalendarCard(true);
       refreshBudgetCard();
       refreshGasSummaryCards(loadHubConfig(), false);
+      updateShoppingFastPollTimer();
+      if (!opts.homeSub && (currentHomeSub === 'shopping' || currentHomeSub === 'tasks')) {
+        triggerFastShoppingSync(false);
+      }
+    } else {
+      updateShoppingFastPollTimer();
     }
   }
 
@@ -3109,6 +3180,7 @@
       refreshGasSummaryCards(next, true);
     } else if (msg.type === 'life-hub:paircal-updated') {
       paircalStoreCacheAt = 0;
+      setShoppingSyncBusy(false);
       if (currentTab === 'home') refreshCalendarCard(true);
     } else if (msg.type === 'life-hub:kakeibo-updated') {
       const receiptWin = document.getElementById('frame-receipt')?.contentWindow;
@@ -3911,8 +3983,10 @@
 
     // 別アプリから戻った時はリロードせず、現在の画面のままデータだけを静かに最新化
     document.addEventListener('visibilitychange', () => {
+      updateShoppingFastPollTimer();
       if (document.visibilityState === 'visible' && currentTab === 'home') {
         void refreshHomeDashboard(true, false);
+        triggerFastShoppingSync(false);
       }
     });
 
@@ -4258,14 +4332,24 @@
     if (homeShopOpenPaircalBtn) homeShopOpenPaircalBtn.addEventListener('click', () => sendToFrame('paircal', { type: 'hub:paircal-action', action: 'open-shopping' }, true));
     const homeShopReceiptBtn = document.getElementById('homeShopReceiptBtn');
     if (homeShopReceiptBtn) homeShopReceiptBtn.addEventListener('click', () => switchTab('receipt'));
+    const runManualShoppingFastSync = async () => {
+      paircalStoreCacheAt = 0;
+      triggerFastShoppingSync(true);
+      await refreshCalendarCard(true);
+      showToast('⚡ 買い物リストを高速同期中...');
+    };
+
+    const homeShopQuickSyncBtn = document.getElementById('homeShopQuickSyncBtn');
+    if (homeShopQuickSyncBtn) {
+      homeShopQuickSyncBtn.addEventListener('click', () => {
+        void runManualShoppingFastSync();
+      });
+    }
+
     const homeShopSyncBtn = document.getElementById('homeShopSyncBtn');
     if (homeShopSyncBtn) {
-      homeShopSyncBtn.addEventListener('click', async () => {
-        paircalStoreCacheAt = 0;
-        warmStartPaircalInBackground();
-        sendToFrame('paircal', { type: 'hub:paircal-action', action: 'sync-now' }, false);
-        await refreshHomeDashboard(true, true);
-        showToast('🛒 買い物リスト＆Google同期を開始しました');
+      homeShopSyncBtn.addEventListener('click', () => {
+        void runManualShoppingFastSync();
       });
     }
 
@@ -5097,22 +5181,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.12',
+        url: './gas/ashiato_main_gas.gs?v=8.4.13',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.12',
+        url: './gas/paircal_sync_gas.gs?v=8.4.13',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.12',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.13',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.12',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.13',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }

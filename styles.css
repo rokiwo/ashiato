@@ -967,6 +967,37 @@ body {
   padding-top: 2px;
 }
 
+.home-shop-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.home-shop-sync-pill {
+  border: 1px solid #FED7AA;
+  background: #FFF7ED;
+  color: #C2410C;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition: transform 0.12s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.home-shop-sync-pill:active {
+  transform: scale(0.96);
+}
+
+.home-shop-sync-pill.syncing {
+  border-color: #BAE6FD;
+  background: #F0F9FF;
+  color: #0369A1;
+}
+
 /* タスク・買い物リストフォーム＆チェックリスト */
 .hub-quick-form {
   display: flex;

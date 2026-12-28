@@ -800,15 +800,17 @@ function normalizeShoppingTaskKey_(rawTitle) {
   return s;
 }
 
-function fetchAllGoogleTasksMap_(taskLists) {
+function fetchAllGoogleTasksMap_(taskLists, completedDays) {
   var items = [];
   var byGoogleTaskId = {};
   var byPairCalId = {};
   var byPairCalIdAll = {};
   var lists = Array.isArray(taskLists) ? taskLists : [];
+  var days = Number(completedDays || 14);
+  if (!(days > 0)) days = 14;
   // ⚠️ 重要：Google Tasks API は completedMin を渡すと未完了(needsAction)タスクが全件除外される仕様のため、
-  // ①未完了タスク(completedMinなし) と ②直近14日間の完了済みタスク(completedMinあり) を必ず別クエリで取得して統合する
-  var completedMinIso = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+  // ①未完了タスク(completedMinなし) と ②直近days日間の完了済みタスク(completedMinあり) を必ず別クエリで取得して統合する
+  var completedMinIso = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 
   function addTaskEntry_(t, listId, listTitle) {
     if (!t || !t.id || t.deleted) return;
@@ -852,7 +854,7 @@ function fetchAllGoogleTasksMap_(taskLists) {
       openPageToken = openRes && openRes.nextPageToken ? openRes.nextPageToken : null;
     } while (openPageToken);
 
-    // ② 直近14日間の完了済みタスクを取得（スマホ側でチェックした完了状態を反映するため）
+    // ② 直近の完了済みタスクを取得（スマホ側でチェックした完了状態を反映するため）
     var donePageToken = null;
     do {
       var doneOpts = {
@@ -895,26 +897,16 @@ function syncGoogleTasks_(payload) {
   try {
     var listsRes = Tasks.Tasklists.list({ maxResults: 100 });
     var taskLists = (listsRes && listsRes.items) ? listsRes.items.slice() : [];
-    var defaultListId = '@default';
-    try {
-      var defList = Tasks.Tasklists.get('@default');
-      if (defList && defList.id) {
-        defaultListId = defList.id;
-      }
-    } catch (ignore) {
-      if (taskLists.length > 0 && taskLists[0].id) {
-        defaultListId = taskLists[0].id;
-      }
-    }
-    var hasDefaultInLists = false;
-    for (var dl = 0; dl < taskLists.length; dl++) {
-      if (taskLists[dl].id === defaultListId) {
-        hasDefaultInLists = true;
-        break;
-      }
-    }
-    if (!hasDefaultInLists && defaultListId) {
-      taskLists.unshift({ id: defaultListId, title: '' });
+    // ⚡ 高速化：Tasklists.list() の先頭が常にデフォルトリストのため、空の時のみ Tasklists.get('@default') を呼んで1往復削減
+    var defaultListId = (taskLists.length > 0 && taskLists[0].id) ? taskLists[0].id : '@default';
+    if (taskLists.length === 0) {
+      try {
+        var defList = Tasks.Tasklists.get('@default');
+        if (defList && defList.id) {
+          defaultListId = defList.id;
+          taskLists.unshift({ id: defaultListId, title: defList.title || '' });
+        }
+      } catch (ignore) {}
     }
 
     // レシピ・冷蔵庫アプリ連携用「買い物リスト」が存在すれば、新規買い物アイテムはそこへ自動登録する
@@ -932,7 +924,9 @@ function syncGoogleTasks_(payload) {
       }
     }
 
-    var state = fetchAllGoogleTasksMap_(taskLists);
+    // ⚡ tasksOnly 高速モード時は完了済み取得幅を直近3日に絞って応答時間を短縮（通常フル同期は14日）
+    var completedWindowDays = payload.tasksOnly ? 3 : 14;
+    var state = fetchAllGoogleTasksMap_(taskLists, completedWindowDays);
     var removedTaskIds = {};
 
     // 1. ペアカレで削除されたタスクを Google Tasks から削除（同一 PAIRCAL_ID の重複も含め全件削除）
