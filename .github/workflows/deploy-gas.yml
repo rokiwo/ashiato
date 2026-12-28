@@ -1,0 +1,82 @@
+name: Deploy Main GAS (clasp)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'gas/ashiato_main_gas.gs'
+      - 'gas/appsscript.json'
+      - '.github/workflows/deploy-gas.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-main-gas
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Push & Redeploy ashiato_main_gas.gs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check required GitHub Secrets
+        id: check
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          GAS_SCRIPT_ID: ${{ secrets.GAS_SCRIPT_ID }}
+          GAS_DEPLOYMENT_ID: ${{ secrets.GAS_DEPLOYMENT_ID }}
+        run: |
+          missing=""
+          [ -z "$CLASPRC_JSON" ] && missing="$missing CLASPRC_JSON"
+          [ -z "$GAS_SCRIPT_ID" ] && missing="$missing GAS_SCRIPT_ID"
+          [ -z "$GAS_DEPLOYMENT_ID" ] && missing="$missing GAS_DEPLOYMENT_ID"
+          if [ -n "$missing" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipped GAS deploy because secrets are not configured yet:$missing (see gas/CLASP_SETUP.md)"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        if: steps.check.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Prepare clasp workspace & credentials
+        if: steps.check.outputs.configured == 'true'
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          GAS_SCRIPT_ID: ${{ secrets.GAS_SCRIPT_ID }}
+        run: |
+          set -euo pipefail
+          rm -rf .gas-deploy
+          mkdir -p .gas-deploy
+          cp gas/ashiato_main_gas.gs .gas-deploy/Code.gs
+          cp gas/appsscript.json .gas-deploy/appsscript.json
+          node -e '
+            const fs = require("fs");
+            fs.writeFileSync(
+              ".gas-deploy/.clasp.json",
+              JSON.stringify({ scriptId: process.env.GAS_SCRIPT_ID.trim(), rootDir: "." }, null, 2)
+            );
+          '
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          chmod 600 "$HOME/.clasprc.json"
+
+      - name: Push to Apps Script and update existing Web App deployment
+        if: steps.check.outputs.configured == 'true'
+        working-directory: .gas-deploy
+        env:
+          GAS_DEPLOYMENT_ID: ${{ secrets.GAS_DEPLOYMENT_ID }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::7}"
+          MSG="$(git log -1 --pretty=%s 2>/dev/null || echo "Auto-deploy")"
+          npx --yes @google/clasp@2.4.2 push --force
+          npx --yes @google/clasp@2.4.2 deploy \
+            --deploymentId "${GAS_DEPLOYMENT_ID}" \
+            --description "Auto-deploy ${SHORT_SHA}: ${MSG}"
