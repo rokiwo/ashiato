@@ -77,6 +77,15 @@ jobs:
           SHORT_SHA="${GITHUB_SHA::7}"
           MSG="$(git log -1 --pretty=%s 2>/dev/null || echo "Auto-deploy")"
           npx --yes @google/clasp@2.4.2 push --force
-          npx --yes @google/clasp@2.4.2 deploy \
-            --deploymentId "${GAS_DEPLOYMENT_ID}" \
-            --description "Auto-deploy ${SHORT_SHA}: ${MSG}"
+          echo "=== Existing deployments ==="
+          DEPLOY_LIST="$(npx --yes @google/clasp@2.4.2 deployments)"
+          echo "$DEPLOY_LIST"
+          echo "============================"
+          if echo "$DEPLOY_LIST" | grep -qF "${GAS_DEPLOYMENT_ID}"; then
+            npx --yes @google/clasp@2.4.2 deploy \
+              --deploymentId "${GAS_DEPLOYMENT_ID}" \
+              --description "Auto-deploy ${SHORT_SHA}: ${MSG}"
+          else
+            echo "::error::GAS_DEPLOYMENT_ID was not found in the deployments list above."
+            exit 1
+          fi
