@@ -329,7 +329,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.29',
+      version: 'v8.4.30',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -352,7 +352,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.29',
+      version: 'v8.4.30',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -2274,7 +2274,7 @@
     const td = extractTodayScheduleData(pStore, myPid);
 
     renderHomeTasksUI(td);
-    renderShoppingUI(td);
+    renderShoppingFromCache();
 
     if (!pStore) {
       if (shiftsEl) shiftsEl.innerHTML = '<span class="dash-muted">カレンダーを読み込み中です...</span>';
@@ -3249,6 +3249,7 @@
     await Promise.all([refreshCalendarCard(forceNetwork), refreshBudgetCard()]);
     if (withNetwork) {
       refreshGasSummaryCards(cfg, forceNetwork);
+      void fetchShoppingListFromGas({ forceDrain: forceNetwork });
     }
   }
 
@@ -3328,196 +3329,555 @@
     showToast('タスクを削除しました');
   }
 
-  async function handleHomeAddShopping(title, opts = {}) {
-    const clean = String(title || '').replace(/^(?:🛒|🛍️?)\s*/, '').trim();
-    if (!clean) return;
-    const cfg = loadHubConfig();
-    const myPid = getActivePartnerId(cfg);
-    const pStore = await ensurePaircalStore();
-    const buyDate = (opts.date && /^\d{4}-\d{2}-\d{2}$/.test(String(opts.date))) ? String(opts.date) : '';
-    const hasBuyDate = Boolean(opts.hasDate && buyDate);
-    const placeStr = String(opts.place || '').trim();
-    const nowIso = new Date().toISOString();
+  // =========================================================
+  // 🛒 共有買い物リスト 正本クライアント（01_あしあと / 03_買い物リスト）
+  // ・追加/完了/戻す/編集/削除/一括削除はすべてスプレッドシート1本へ直接反映
+  // ・Google ToDoはGemini入口専用（ゆうと側GAS自動吸い上げ＋さや側GAS自動吸い上げ）
+  // =========================================================
+  const HUB_SHOPPING_CACHE_KEY = 'ashiato_shopping_cache_v1';
+  const HUB_SHOPPING_MIGRATED_KEY = 'ashiato_shopping_migrated_v1';
+  let cachedShoppingItems = (() => {
+    try {
+      const raw = localStorage.getItem(HUB_SHOPPING_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+        if (parsed && Array.isArray(parsed.items)) return parsed.items;
+      }
+    } catch (ignore) {}
+    return [];
+  })();
+  let shoppingMutationInFlight = 0;
+  let shoppingFetchInFlight = null;
+  let sayaDrainInFlight = false;
+  let lastSayaDrainAt = 0;
 
-    // 同名の未購入アイテムがすでにある場合：日付・場所指定があれば上書き更新して重複防止
+  function getMyShoppingActorName() {
+    const cfg = loadHubConfig();
+    return cfg && cfg.owner === 'saya' ? 'さや' : 'ゆうと';
+  }
+
+  function cleanShoppingTitleClient(raw) {
+    return String(raw || '')
+      .trim()
+      .replace(/^(?:🛒|🛍️?|✅|⬜)\s*/g, '')
+      .replace(/^[【\[]?(?:買い物|買うもの)[】\]]?\s*/g, '')
+      .replace(/\s*(?:を買う|買ってくる|買ってきて|買う|購入する|購入)$/, '')
+      .trim();
+  }
+
+  function parseShoppingTodoEntryClient(rawTitle, rawMemo) {
+    let title = String(rawTitle || '').trim();
+    let place = '';
+    let memo = String(rawMemo || '')
+      .replace(/\n?\[PAIRCAL_ID:[^\]]*\]/g, '')
+      .replace(/\n?\[PAIRCAL_SHOPPING:[^\]]*\]/g, '')
+      .trim();
+    const pipeIdx = title.indexOf('|');
+    if (pipeIdx > 0) {
+      const pPart = title.slice(pipeIdx + 1).trim();
+      title = title.slice(0, pipeIdx).trim();
+      if (pPart) place = pPart;
+    }
+    const placeMatch = memo.match(/📍\s*([^\n]+)/);
+    if (placeMatch && placeMatch[1]) {
+      if (!place) place = placeMatch[1].trim();
+      memo = memo.replace(/\n?📍\s*[^\n]+/g, '').trim();
+    }
+    return {
+      title: cleanShoppingTitleClient(title),
+      place,
+      memo
+    };
+  }
+
+  function saveShoppingCache(items) {
+    cachedShoppingItems = Array.isArray(items) ? items : [];
+    safeSetLs(HUB_SHOPPING_CACHE_KEY, JSON.stringify({ items: cachedShoppingItems, updatedAt: Date.now() }));
+    renderShoppingFromCache();
+  }
+
+  function renderShoppingFromCache() {
+    const active = [];
+    const done = [];
+    (cachedShoppingItems || []).forEach((it) => {
+      if (!it || !it.title) return;
+      const entry = {
+        id: String(it.id || ''),
+        title: String(it.title || '').trim(),
+        completed: Boolean(it.isCompleted || it.status === 'done'),
+        createdBy: String(it.addedBy || ''),
+        date: String(it.date || '').trim(),
+        place: String(it.place || '').trim(),
+        memo: String(it.memo || '').trim()
+      };
+      if (entry.completed) done.push(entry);
+      else active.push(entry);
+    });
+    renderShoppingUI({ shoppingActive: active, shoppingDone: done });
+  }
+
+  async function postShoppingGas(action, payload = {}, timeoutMs = 20000) {
+    const cfg = loadHubConfig();
+    if (!cfg.gasUrl) throw new Error('GAS URLが設定されていません');
+    const res = await fetchWithTimeout(cfg.gasUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(Object.assign({ action, passcode: cfg.passcode }, payload || {}))
+    }, timeoutMs);
+    const data = await res.json();
+    if (!data || data.status !== 'ok') {
+      throw new Error((data && data.message) || '買い物リストの更新に失敗しました');
+    }
+    return data;
+  }
+
+  async function migrateLegacyPaircalShoppingOnce() {
+    if (localStorage.getItem(HUB_SHOPPING_MIGRATED_KEY)) return null;
+    try {
+      const pStore = await loadPaircalStore(true);
+      const legacyOpen = Object.values((pStore && pStore.events) || {}).filter((ev) => (
+        ev && !ev.deletedAt && !ev.isCompleted && isShoppingEvent(ev)
+      ));
+      if (legacyOpen.length === 0) {
+        safeSetLs(HUB_SHOPPING_MIGRATED_KEY, '1');
+        return null;
+      }
+      const batch = legacyOpen.map((ev) => {
+        const parsed = parseShoppingTodoEntryClient(ev.title, ev.memo);
+        return {
+          title: parsed.title,
+          place: String(ev.shoppingPlace || parsed.place || '').trim(),
+          date: (ev.shoppingHasDate && ev.date) ? String(ev.date).slice(0, 10) : '',
+          memo: parsed.memo,
+          addedBy: ev.createdBy === 'partnerB' ? 'さや' : 'ゆうと',
+          sourceId: 'migrate:' + String(ev.id || '')
+        };
+      }).filter((x) => x.title);
+      if (batch.length === 0) {
+        safeSetLs(HUB_SHOPPING_MIGRATED_KEY, '1');
+        return null;
+      }
+      const res = await postShoppingGas('shoppingAdd', { items: batch, addedBy: 'migration' }, 25000);
+      safeSetLs(HUB_SHOPPING_MIGRATED_KEY, '1');
+      return Array.isArray(res.items) ? res.items : null;
+    } catch (err) {
+      console.warn('[ShoppingStore] legacy migration skipped:', err && err.message);
+      return null;
+    }
+  }
+
+  async function drainSayaGoogleTodoIfConfigured(forceDrain = false) {
+    const now = Date.now();
+    if (sayaDrainInFlight) return 0;
+    if (!forceDrain && lastSayaDrainAt && (now - lastSayaDrainAt) < 15000) return 0;
+    sayaDrainInFlight = true;
+    lastSayaDrainAt = now;
+    try {
+      const { urlB } = await readPaircalGcalGasUrls();
+      if (!urlB || !urlB.startsWith('http')) return 0;
+      const pullRes = await fetchWithTimeout(urlB, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'sync', tasksOnly: true, syncTasks: true })
+      }, 15000);
+      const pullData = await pullRes.json().catch(() => null);
+      const remoteTasks = (pullData && Array.isArray(pullData.remoteTasks)) ? pullData.remoteTasks : [];
+      const openShopTasks = remoteTasks.filter((t) => {
+        if (!t || !t.googleTaskId || t.isCompleted) return false;
+        const listTitle = String(t.googleTaskListTitle || '').trim();
+        const rawTitle = String(t.title || '').trim();
+        const rawMemo = String(t.memo || '').trim();
+        return /買い物|買う|ショッピング/i.test(listTitle)
+          || /^(?:🛒|🛍️)/.test(rawTitle)
+          || rawMemo.includes('[PAIRCAL_SHOPPING:');
+      });
+      if (openShopTasks.length === 0) return 0;
+
+      const toAdd = openShopTasks.map((t) => {
+        const parsed = parseShoppingTodoEntryClient(t.title, t.memo);
+        return {
+          title: parsed.title,
+          place: parsed.place,
+          date: t.date ? String(t.date).slice(0, 10) : '',
+          memo: parsed.memo,
+          addedBy: 'さや(Gemini)',
+          sourceId: 'saya:' + String(t.googleTaskId)
+        };
+      }).filter((x) => x.title);
+      if (toAdd.length === 0) return 0;
+
+      const addRes = await postShoppingGas('shoppingAdd', { items: toAdd, addedBy: 'さや(Gemini)' }, 20000);
+      if (Array.isArray(addRes.items) && shoppingMutationInFlight === 0) {
+        saveShoppingCache(addRes.items);
+      }
+
+      // 03_買い物リストへ吸い上げ成功後、さやのGoogle ToDo側を即「完了」にして二度と衝突・復活させない
+      const nowIso = new Date().toISOString();
+      const taskUpserts = openShopTasks.map((t) => ({
+        id: String(t.id || ('saya_drain_' + t.googleTaskId)),
+        googleTaskId: String(t.googleTaskId),
+        googleTaskListId: String(t.googleTaskListId || '@default'),
+        title: String(t.title || ''),
+        memo: String(t.memo || ''),
+        isCompleted: true,
+        updatedAt: nowIso
+      }));
+      await fetchWithTimeout(urlB, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'sync',
+          tasksOnly: true,
+          syncTasks: true,
+          taskUpserts
+        })
+      }, 15000).catch(() => {});
+
+      return addRes.addedCount || 0;
+    } catch (err) {
+      console.warn('[ShoppingStore] Saya ToDo drain skip:', err && err.message);
+      return 0;
+    } finally {
+      sayaDrainInFlight = false;
+    }
+  }
+
+  async function fetchShoppingListFromGas({ forceDrain = false, silent = true } = {}) {
+    const cfg = loadHubConfig();
+    if (!cfg.gasUrl) return null;
+    if (shoppingFetchInFlight) return shoppingFetchInFlight;
+
+    shoppingFetchInFlight = (async () => {
+      try {
+        const qs = new URLSearchParams({ action: 'shoppingList', passcode: cfg.passcode });
+        if (forceDrain) qs.set('forceDrain', '1');
+        const res = await fetchWithTimeout(cfg.gasUrl + '?' + qs.toString(), { method: 'GET' }, 20000);
+        const data = await res.json();
+        if (data && data.status === 'ok' && Array.isArray(data.items)) {
+          let finalItems = data.items;
+          if (finalItems.length === 0 && !localStorage.getItem(HUB_SHOPPING_MIGRATED_KEY)) {
+            const migrated = await migrateLegacyPaircalShoppingOnce();
+            if (Array.isArray(migrated) && migrated.length > 0) finalItems = migrated;
+          } else if (finalItems.length > 0 && !localStorage.getItem(HUB_SHOPPING_MIGRATED_KEY)) {
+            safeSetLs(HUB_SHOPPING_MIGRATED_KEY, '1');
+          }
+          if (shoppingMutationInFlight === 0) {
+            saveShoppingCache(finalItems);
+          }
+        }
+        // さやのGemini（Google ToDo）も裏で吸い上げ
+        void drainSayaGoogleTodoIfConfigured(forceDrain);
+        return data;
+      } catch (err) {
+        if (!silent) showToast('買い物リストの取得に失敗しました: ' + (err && err.message ? err.message : '通信エラー'));
+        return null;
+      } finally {
+        shoppingFetchInFlight = null;
+        setShoppingSyncBusy(false);
+      }
+    })();
+
+    return shoppingFetchInFlight;
+  }
+
+  async function addShoppingItemsBatch(rawItems, opts = {}) {
+    const list = (Array.isArray(rawItems) ? rawItems : []).map((sd) => ({
+      title: cleanShoppingTitleClient(typeof sd === 'string' ? sd : (sd && sd.title)),
+      date: (sd && sd.date && /^\d{4}-\d{2}-\d{2}$/.test(String(sd.date))) ? String(sd.date) : '',
+      place: String((sd && sd.place) || '').trim(),
+      memo: String((sd && sd.memo) || '').trim(),
+      addedBy: (sd && sd.addedBy) || getMyShoppingActorName()
+    })).filter((x) => x.title);
+    if (list.length === 0) return { addedCount: 0 };
+
+    const prevSnapshot = cachedShoppingItems.slice();
+    const nowIso = new Date().toISOString();
+    const existingOpenKeys = new Set(
+      cachedShoppingItems.filter((it) => it && !it.isCompleted).map((it) => normalizeItemKey(it.title))
+    );
+    const optimistic = cachedShoppingItems.slice();
+    list.forEach((it, idx) => {
+      const k = normalizeItemKey(it.title);
+      if (k && existingOpenKeys.has(k)) return;
+      if (k) existingOpenKeys.add(k);
+      optimistic.unshift({
+        id: 'tmp_shop_' + Date.now() + '_' + idx,
+        title: it.title,
+        status: 'open',
+        isCompleted: false,
+        place: it.place,
+        date: it.date,
+        hasDate: Boolean(it.date),
+        memo: it.memo,
+        addedBy: it.addedBy,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        completedAt: ''
+      });
+    });
+    saveShoppingCache(optimistic);
+
+    shoppingMutationInFlight++;
+    try {
+      const res = await postShoppingGas('shoppingAdd', { items: list, addedBy: getMyShoppingActorName() });
+      if (Array.isArray(res.items)) saveShoppingCache(res.items);
+      return res;
+    } catch (err) {
+      saveShoppingCache(prevSnapshot);
+      if (!opts.silent) showToast('買い物リストへの追加に失敗しました');
+      throw err;
+    } finally {
+      shoppingMutationInFlight = Math.max(0, shoppingMutationInFlight - 1);
+    }
+  }
+
+  async function handleHomeAddShopping(title, opts = {}) {
+    const clean = cleanShoppingTitleClient(title);
+    if (!clean) return;
+    if (opts.skipGas) {
+      void fetchShoppingListFromGas({ forceDrain: false });
+      return;
+    }
+    const buyDate = (opts.date && /^\d{4}-\d{2}-\d{2}$/.test(String(opts.date))) ? String(opts.date) : '';
+    const hasBuyDate = Boolean((opts.hasDate !== false) && buyDate);
+    const placeStr = String(opts.place || '').trim();
+    const memoStr = String(opts.memo || '').trim();
+
     const targetKey = normalizeItemKey(clean);
-    const dupEv = Object.values(pStore.events).find((ev) => (
-      ev && !ev.deletedAt && !ev.isCompleted && isShoppingEvent(ev) && normalizeItemKey(ev.title) === targetKey
-    ));
-    if (dupEv) {
-      let updated = false;
-      if (hasBuyDate && (dupEv.date !== buyDate || !dupEv.shoppingHasDate)) {
-        dupEv.date = buyDate;
-        dupEv.shoppingHasDate = true;
-        updated = true;
-      }
-      if (placeStr && dupEv.shoppingPlace !== placeStr) {
-        dupEv.shoppingPlace = placeStr;
-        updated = true;
-      }
-      if (updated) {
-        dupEv.googleTaskSynced = false;
-        dupEv.googleTaskSyncedBy = undefined;
-        dupEv.updatedAt = nowIso;
-        await savePaircalStore(pStore);
-        await refreshCalendarCard(false);
-        notifyPaircalStoreChanged(true);
-      }
+    const dup = cachedShoppingItems.find((it) => it && !it.isCompleted && normalizeItemKey(it.title) === targetKey);
+    if (dup && !hasBuyDate && !placeStr && !memoStr) {
       if (!opts.silentDup) showToast(`🛒 「${clean}」はすでに買い物リストにあります`);
       return;
     }
 
-    const id = 'hub_shop_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-    // ペアカレ準拠：買い物タスクはふたり共有（ゆうと・さや双方のGoogleタスク＆Gistへ自動相互同期）
-    pStore.events[id] = {
-      id,
-      title: clean,
-      date: hasBuyDate ? buyDate : todayYmd(),
-      shoppingHasDate: hasBuyDate,
-      ...(placeStr ? { shoppingPlace: placeStr } : {}),
-      isAllDay: true,
-      isTask: true,
-      isShoppingItem: true,
-      taskCategory: 'shopping',
-      categoryId: 'shared',
-      isCompleted: false,
-      notifyTarget: 'both',
-      googleTaskSynced: false,
-      googleTaskSyncedBy: undefined,
-      createdBy: myPid,
-      createdAt: nowIso,
-      updatedAt: nowIso
-    };
-    await savePaircalStore(pStore);
-    await refreshCalendarCard(false);
-    notifyPaircalStoreChanged(true);
-    if (!opts.silent) showToast(`🛒 「${clean}」を共有買い物リストに追加しました`);
+    const prevSnapshot = cachedShoppingItems.slice();
+    const nowIso = new Date().toISOString();
+    const nextList = cachedShoppingItems.slice();
+    if (dup) {
+      const idx = nextList.findIndex((x) => x.id === dup.id);
+      if (idx >= 0) {
+        nextList[idx] = Object.assign({}, dup, {
+          date: hasBuyDate ? buyDate : dup.date,
+          place: placeStr || dup.place,
+          memo: memoStr || dup.memo,
+          updatedAt: nowIso
+        });
+      }
+    } else {
+      nextList.unshift({
+        id: 'tmp_shop_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        title: clean,
+        status: 'open',
+        isCompleted: false,
+        place: placeStr,
+        date: hasBuyDate ? buyDate : '',
+        hasDate: hasBuyDate,
+        memo: memoStr,
+        addedBy: getMyShoppingActorName(),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        completedAt: ''
+      });
+    }
+    saveShoppingCache(nextList);
+    if (!opts.silent) {
+      showToast(dup ? `🛒 「${clean}」を更新しました` : `🛒 「${clean}」を共有買い物リストに追加しました`);
+    }
+
+    shoppingMutationInFlight++;
+    try {
+      const res = await postShoppingGas('shoppingAdd', {
+        title: clean,
+        date: hasBuyDate ? buyDate : '',
+        place: placeStr,
+        memo: memoStr,
+        addedBy: getMyShoppingActorName()
+      });
+      if (Array.isArray(res.items)) saveShoppingCache(res.items);
+    } catch (err) {
+      saveShoppingCache(prevSnapshot);
+      showToast('追加の保存に失敗しました。通信を確認してもう一度お試しください');
+    } finally {
+      shoppingMutationInFlight = Math.max(0, shoppingMutationInFlight - 1);
+    }
   }
 
   async function handleHomeToggleShopping(id, completed) {
-    const pStore = await loadPaircalStore(true);
-    if (!pStore || !pStore.events || !pStore.events[id]) return;
-    const targetKey = normalizeItemKey(pStore.events[id].title);
-    const title = String(pStore.events[id].title || '').replace(/^(?:🛒|🛍️?)\s*/, '').trim();
+    const target = cachedShoppingItems.find((it) => it && it.id === id);
+    if (!target) return;
+    if (String(id).startsWith('tmp_shop_')) {
+      showToast('登録を保存中です。少し待ってからもう一度押してください');
+      return;
+    }
+    const title = String(target.title || '').trim();
+    const prevSnapshot = cachedShoppingItems.slice();
     const nowIso = new Date().toISOString();
-    pStore.events[id].isCompleted = !!completed;
-    pStore.events[id].googleTaskSynced = false;
-    pStore.events[id].googleTaskSyncedBy = undefined;
-    pStore.events[id].updatedAt = nowIso;
-    // 同名アイテムがあれば合わせて完了／未完了にし、ゆうと・さや双方のGoogleタスクへ確実に反映
-    Object.values(pStore.events).forEach((ev) => {
-      if (ev && !ev.deletedAt && ev.id !== id && isShoppingEvent(ev) && normalizeItemKey(ev.title) === targetKey) {
-        if (completed && !ev.isCompleted) {
-          ev.isCompleted = true;
-          ev.googleTaskSynced = false;
-          ev.googleTaskSyncedBy = undefined;
-          ev.updatedAt = nowIso;
-        }
+    const wantDone = Boolean(completed);
+    const nextList = cachedShoppingItems.map((it) => (
+      it && it.id === id
+        ? Object.assign({}, it, {
+            isCompleted: wantDone,
+            status: wantDone ? 'done' : 'open',
+            updatedAt: nowIso,
+            completedAt: wantDone ? nowIso : ''
+          })
+        : it
+    ));
+    saveShoppingCache(nextList);
+    showToast(wantDone ? `✓ 「${title}」を購入済みにしました` : `「${title}」を未購入に戻しました`);
+
+    shoppingMutationInFlight++;
+    try {
+      const res = await postShoppingGas('shoppingToggle', {
+        id,
+        completed: wantDone,
+        updatedBy: getMyShoppingActorName()
+      });
+      if (Array.isArray(res.items)) saveShoppingCache(res.items);
+      if (wantDone) {
+        const cfg = loadHubConfig();
+        refreshGasSummaryCards(cfg, true);
+        if (frameReady.recipe) reloadFrame('recipe');
       }
-    });
-    await savePaircalStore(pStore);
-    await refreshCalendarCard(false);
-    notifyPaircalStoreChanged(true);
-    showToast(completed ? `✓ 「${title}」を購入済みにしました（ふたりに同期）` : `「${title}」を未購入に戻しました`);
-    if (completed && title) {
-      void syncCompletedShoppingItemToFridge(title, pStore.events[id].googleTaskId || '', pStore.events[id].googleTaskListId || '');
+    } catch (err) {
+      saveShoppingCache(prevSnapshot);
+      showToast('更新に失敗しました。通信を確認してもう一度お試しください');
+    } finally {
+      shoppingMutationInFlight = Math.max(0, shoppingMutationInFlight - 1);
+    }
+  }
+
+  async function handleHomeUpdateShopping(id, { title, date, place, memo }) {
+    const target = cachedShoppingItems.find((it) => it && it.id === id);
+    if (!target) return false;
+    const prevSnapshot = cachedShoppingItems.slice();
+    const nowIso = new Date().toISOString();
+    const clean = cleanShoppingTitleClient(title) || target.title;
+    const nextList = cachedShoppingItems.map((it) => (
+      it && it.id === id
+        ? Object.assign({}, it, {
+            title: clean,
+            date: String(date || '').trim(),
+            hasDate: Boolean(date),
+            place: String(place || '').trim(),
+            memo: String(memo || '').trim(),
+            updatedAt: nowIso
+          })
+        : it
+    ));
+    saveShoppingCache(nextList);
+    showToast(`✏️ 「${clean}」を更新しました`);
+
+    shoppingMutationInFlight++;
+    try {
+      const res = await postShoppingGas('shoppingUpdate', {
+        id,
+        title: clean,
+        date: String(date || '').trim(),
+        place: String(place || '').trim(),
+        memo: String(memo || '').trim()
+      });
+      if (Array.isArray(res.items)) saveShoppingCache(res.items);
+      return true;
+    } catch (err) {
+      saveShoppingCache(prevSnapshot);
+      showToast('編集の保存に失敗しました');
+      return false;
+    } finally {
+      shoppingMutationInFlight = Math.max(0, shoppingMutationInFlight - 1);
     }
   }
 
   async function handleHomeRemoveShoppingByTitle(rawTitle) {
     const targetKey = normalizeItemKey(rawTitle);
     if (!targetKey) return;
-    const pStore = await loadPaircalStore(true);
-    if (!pStore || !pStore.events) return;
-    const nowIso = new Date().toISOString();
-    let changed = false;
-    Object.values(pStore.events).forEach((ev) => {
-      if (ev && !ev.deletedAt && !ev.isCompleted && isShoppingEvent(ev) && normalizeItemKey(ev.title) === targetKey) {
-        ev.deletedAt = nowIso;
-        ev.googleTaskSynced = false;
-        ev.googleTaskSyncedBy = undefined;
-        ev.updatedAt = nowIso;
-        changed = true;
-      }
-    });
-    if (changed) {
-      await savePaircalStore(pStore);
-      await refreshCalendarCard(false);
-      notifyPaircalStoreChanged(true);
+    const prevSnapshot = cachedShoppingItems.slice();
+    const nextList = cachedShoppingItems.filter((it) => !(it && !it.isCompleted && normalizeItemKey(it.title) === targetKey));
+    if (nextList.length !== prevSnapshot.length) saveShoppingCache(nextList);
+    shoppingMutationInFlight++;
+    try {
+      const res = await postShoppingGas('shoppingDelete', { title: rawTitle });
+      if (Array.isArray(res.items)) saveShoppingCache(res.items);
+    } catch (err) {
+      saveShoppingCache(prevSnapshot);
+    } finally {
+      shoppingMutationInFlight = Math.max(0, shoppingMutationInFlight - 1);
     }
   }
 
   async function handleHomeClearAllDoneShopping() {
-    const pStore = await loadPaircalStore(true);
-    if (!pStore || !pStore.events) return;
-    const targets = Object.values(pStore.events).filter((ev) => ev && !ev.deletedAt && !!ev.isCompleted && isShoppingEvent(ev));
+    const targets = cachedShoppingItems.filter((it) => it && it.isCompleted);
     if (targets.length === 0) {
       showToast('購入済みの買い物アイテムはありません');
       return;
     }
     const ok = await showHubConfirm(`購入済みの買い物アイテム ${targets.length} 件をすべて削除しますか？\n（ゆうと・さや両方から消えます）`, 'すべて削除');
     if (!ok) return;
-    const nowIso = new Date().toISOString();
-    targets.forEach((ev) => {
-      ev.deletedAt = nowIso;
-      ev.googleTaskSynced = false;
-      ev.googleTaskSyncedBy = undefined;
-      ev.updatedAt = nowIso;
-    });
-    await savePaircalStore(pStore);
-    await refreshCalendarCard(false);
-    notifyPaircalStoreChanged(true);
+    const prevSnapshot = cachedShoppingItems.slice();
+    saveShoppingCache(cachedShoppingItems.filter((it) => it && !it.isCompleted));
     showToast(`🗑️ 購入済みの買い物 ${targets.length} 件を削除しました`);
+
+    shoppingMutationInFlight++;
+    try {
+      const res = await postShoppingGas('shoppingClearDone', {});
+      if (Array.isArray(res.items)) saveShoppingCache(res.items);
+    } catch (err) {
+      saveShoppingCache(prevSnapshot);
+      showToast('一括削除に失敗しました');
+    } finally {
+      shoppingMutationInFlight = Math.max(0, shoppingMutationInFlight - 1);
+    }
   }
 
   async function handleHomeClearAllUnboughtShopping() {
-    const pStore = await loadPaircalStore(true);
-    if (!pStore || !pStore.events) return;
-    const targets = Object.values(pStore.events).filter((ev) => ev && !ev.deletedAt && !ev.isCompleted && isShoppingEvent(ev));
+    const targets = cachedShoppingItems.filter((it) => it && !it.isCompleted);
     if (targets.length === 0) {
       showToast('未購入の買い物アイテムはありません');
       return;
     }
     const ok = await showHubConfirm(`未購入の買い物アイテム ${targets.length} 件をすべて消しますか？\n（ゆうと・さや両方から消えます）`, 'すべて消す');
     if (!ok) return;
-    const nowIso = new Date().toISOString();
-    targets.forEach((ev) => {
-      ev.deletedAt = nowIso;
-      ev.googleTaskSynced = false;
-      ev.googleTaskSyncedBy = undefined;
-      ev.updatedAt = nowIso;
-    });
-    await savePaircalStore(pStore);
-    await refreshCalendarCard(false);
-    notifyPaircalStoreChanged(true);
-    showToast(`🗑️ 未購入の買い物 ${targets.length} 件を消去しました（ふたりに同期）`);
+    const prevSnapshot = cachedShoppingItems.slice();
+    saveShoppingCache(cachedShoppingItems.filter((it) => it && it.isCompleted));
+    showToast(`🗑️ 未購入の買い物 ${targets.length} 件を消去しました`);
+
+    shoppingMutationInFlight++;
+    try {
+      const res = await postShoppingGas('shoppingClearOpen', {});
+      if (Array.isArray(res.items)) saveShoppingCache(res.items);
+    } catch (err) {
+      saveShoppingCache(prevSnapshot);
+      showToast('一括消去に失敗しました');
+    } finally {
+      shoppingMutationInFlight = Math.max(0, shoppingMutationInFlight - 1);
+    }
   }
 
-  /**
-   * v8.0.14 一回限り自動修復：
-   * 1) 過去のチラシ取込で今日に誤登録・帯登録された特売予定を正しい開始日＆ハローズ特売カテゴリへ修復
-   * 2) 既存の未購入買い物タスクをすべてゆうと⇔さや双方向同期へ再紐付け
-   */
   async function repairExistingFlyerAndShoppingDataOnce() {
-    // v8.0.14の一括再同期は完了済み。新規端末で再発火してGoogle ToDo重複を起こさないよう無効化。
     return;
   }
 
   async function handleHomeDeleteShopping(id) {
-    const pStore = await loadPaircalStore(true);
-    if (!pStore || !pStore.events || !pStore.events[id]) return;
-    const title = String(pStore.events[id].title || 'この項目').replace(/^(?:🛒|🛍️?)\s*/, '').trim();
+    const target = cachedShoppingItems.find((it) => it && it.id === id);
+    if (!target) return;
+    const title = String(target.title || 'この項目').trim();
     const ok = await showHubConfirm(`買い物リストから「${title}」を消しますか？`, '消す');
     if (!ok) return;
-    const nowIso = new Date().toISOString();
-    pStore.events[id].deletedAt = nowIso;
-    pStore.events[id].googleTaskSynced = false;
-    pStore.events[id].googleTaskSyncedBy = undefined;
-    pStore.events[id].updatedAt = nowIso;
-    await savePaircalStore(pStore);
-    await refreshCalendarCard(false);
-    notifyPaircalStoreChanged(true);
+    const prevSnapshot = cachedShoppingItems.slice();
+    saveShoppingCache(cachedShoppingItems.filter((it) => it && it.id !== id));
     showToast('買い物アイテムを削除しました');
+
+    shoppingMutationInFlight++;
+    try {
+      const res = await postShoppingGas('shoppingDelete', { id });
+      if (Array.isArray(res.items)) saveShoppingCache(res.items);
+    } catch (err) {
+      saveShoppingCache(prevSnapshot);
+      showToast('削除の保存に失敗しました');
+    } finally {
+      shoppingMutationInFlight = Math.max(0, shoppingMutationInFlight - 1);
+    }
   }
 
   const SHOPPING_FAST_POLL_MS = 15000;
@@ -3551,8 +3911,7 @@
     }
     lastFastShoppingSyncAt = now;
     setShoppingSyncBusy(true);
-    warmStartPaircalInBackground();
-    sendToFrame('paircal', { type: 'hub:paircal-action', action: 'sync-tasks-now' }, false);
+    void fetchShoppingListFromGas({ forceDrain: force, silent: !force });
     return true;
   }
 
@@ -3599,8 +3958,12 @@
     const dash = document.getElementById('homeDashboard');
     if (dash) dash.scrollTop = 0;
     updateShoppingFastPollTimer();
-    if (subKey === 'shopping' || subKey === 'tasks') {
+    if (subKey === 'shopping') {
+      renderShoppingFromCache();
       triggerFastShoppingSync(false);
+    } else if (subKey === 'tasks') {
+      warmStartPaircalInBackground();
+      sendToFrame('paircal', { type: 'hub:paircal-action', action: 'sync-tasks-now' }, false);
     }
   }
 
@@ -3790,34 +4153,10 @@
   }
 
   /**
-   * #4：レシート確定時に完了したToDoをペアカレのローカル買い物リストへも即時反映
+   * #4：レシート確定時に正本スプレッドシート（03_買い物リスト）の最新状態を再取得してホームへ即時反映
    */
   async function markPaircalShoppingCompletedByReceipt(completedTasks) {
-    if (!Array.isArray(completedTasks) || completedTasks.length === 0) return;
-    const pStore = await loadPaircalStore(true);
-    if (!pStore || !pStore.events) return;
-    const idSet = new Set(completedTasks.map((t) => String(t.taskId || '').trim()).filter(Boolean));
-    const titleKeys = new Set(completedTasks.map((t) => normalizeItemKey(t.title || '')).filter(Boolean));
-    const nowIso = new Date().toISOString();
-    let changed = false;
-
-    Object.values(pStore.events).forEach((ev) => {
-      if (!ev || ev.deletedAt || ev.isCompleted || !isShoppingEvent(ev)) return;
-      const evTaskId = String(ev.googleTaskId || '').trim();
-      const evTitleKey = normalizeItemKey(ev.title || '');
-      if ((evTaskId && idSet.has(evTaskId)) || (evTitleKey && titleKeys.has(evTitleKey))) {
-        ev.isCompleted = true;
-        ev.googleTaskSynced = false;
-        ev.googleTaskSyncedBy = undefined;
-        ev.updatedAt = nowIso;
-        changed = true;
-      }
-    });
-
-    if (changed) {
-      await savePaircalStore(pStore);
-      notifyPaircalStoreChanged(true);
-    }
+    void fetchShoppingListFromGas({ forceDrain: false });
   }
 
   function closeAllOverlays() {
@@ -3895,6 +4234,10 @@
       flushPendingMessages('receipt');
     } else if (msg.type === 'life-hub:shopping-task-completed') {
       void syncCompletedShoppingItemToFridge(msg.title || '', msg.taskId || '', msg.listId || '');
+    } else if (msg.type === 'life-hub:shopping-list-changed') {
+      void fetchShoppingListFromGas({ forceDrain: false });
+    } else if (msg.type === 'life-hub:add-shopping-items' && Array.isArray(msg.items)) {
+      void addShoppingItemsBatch(msg.items, { silent: true });
     } else if (msg.type === 'life-hub:paircal-ready') {
       frameReady.paircal = true;
       flushPendingMessages('paircal');
@@ -4788,21 +5131,21 @@
     }
 
     let addedShopCount = 0;
-    for (const sd of shopDrafts) {
-      const buyDate = String(sd.date || '').trim();
-      await handleHomeAddShopping(String(sd.title || '').trim(), {
-        date: buyDate,
-        hasDate: Boolean(buyDate),
-        place: String(sd.place || '').trim(),
-        silent: true,
-        silentDup: true
-      });
-      addedShopCount++;
+    if (shopDrafts.length > 0) {
+      await addShoppingItemsBatch(
+        shopDrafts.map((sd) => ({
+          title: String(sd.title || '').trim(),
+          date: String(sd.date || '').trim(),
+          place: String(sd.place || '').trim()
+        })),
+        { silent: true }
+      );
+      addedShopCount = shopDrafts.length;
     }
 
     document.getElementById('hubFlyerModal').hidden = true;
     await refreshCalendarCard(false);
-    notifyPaircalStoreChanged(createdCount === 0);
+    if (createdCount > 0) notifyPaircalStoreChanged(false);
     const parts = [];
     if (createdCount > 0) parts.push(`「${targetCatLabel}」へ ${createdCount}件`);
     if (addedShopCount > 0) parts.push(`買い物リストへ ${addedShopCount}品`);
@@ -5219,10 +5562,9 @@
     const homeShopReceiptBtn = document.getElementById('homeShopReceiptBtn');
     if (homeShopReceiptBtn) homeShopReceiptBtn.addEventListener('click', () => switchTab('receipt'));
     const runManualShoppingFastSync = async () => {
-      paircalStoreCacheAt = 0;
-      triggerFastShoppingSync(true);
-      await refreshCalendarCard(true);
-      showToast('⚡ 買い物リストを高速同期中...');
+      setShoppingSyncBusy(true);
+      showToast('⚡ 買い物リストを最新化中...');
+      await fetchShoppingListFromGas({ forceDrain: true, silent: false });
     };
 
     const homeShopQuickSyncBtn = document.getElementById('homeShopQuickSyncBtn');
@@ -5285,9 +5627,12 @@
 
     async function openHomeShopEditModal(itemId) {
       if (!shopEditModal || !itemId) return;
-      const pStore = await ensurePaircalStore();
-      const ev = pStore.events && pStore.events[itemId];
-      if (!ev || ev.deletedAt) return;
+      const item = cachedShoppingItems.find((it) => it && it.id === itemId);
+      if (!item) return;
+      if (String(itemId).startsWith('tmp_shop_')) {
+        showToast('登録を保存中です。少し待ってから編集してください');
+        return;
+      }
       editingShopItemId = itemId;
 
       const titleInp = document.getElementById('hubShopEditTitle');
@@ -5296,16 +5641,19 @@
       const memoInp = document.getElementById('hubShopEditMemo');
       const chipsWrap = document.getElementById('hubShopEditPlaceChips');
 
-      if (titleInp) titleInp.value = String(ev.title || '').replace(/^(?:🛒|🛍️?)\s*/, '').trim();
-      if (dateInp) dateInp.value = (ev.shoppingHasDate && ev.date) ? String(ev.date).slice(0, 10) : '';
-      if (placeInp) placeInp.value = String(ev.shoppingPlace || '').trim();
-      const rawMemo = String(ev.memo || '').replace(/\n?\[PAIRCAL_SHOPPING:[^\]]*\]/g, '').trim();
-      if (memoInp) memoInp.value = rawMemo;
+      if (titleInp) titleInp.value = String(item.title || '').trim();
+      if (dateInp) dateInp.value = item.date ? String(item.date).slice(0, 10) : '';
+      if (placeInp) placeInp.value = String(item.place || '').trim();
+      if (memoInp) memoInp.value = String(item.memo || '').trim();
 
       if (chipsWrap) {
-        const superNames = (Array.isArray(pStore.categories) ? pStore.categories : [])
-          .filter((c) => c && c.isSupermarket && (c.supermarketName || c.label))
-          .map((c) => String(c.supermarketName || c.label).replace(/特売$/, '').trim());
+        let superNames = [];
+        try {
+          const pStore = await loadPaircalStore(false);
+          superNames = (Array.isArray(pStore && pStore.categories) ? pStore.categories : [])
+            .filter((c) => c && c.isSupermarket && (c.supermarketName || c.label))
+            .map((c) => String(c.supermarketName || c.label).replace(/特売$/, '').trim());
+        } catch (ignore) {}
         const defaults = ['ハローズ', 'イオン', 'ダイソー', '業務スーパー', 'ドラッグストア'];
         const uniq = [...new Set([...superNames, ...defaults].filter(Boolean))].slice(0, 8);
         chipsWrap.innerHTML = uniq.map((st) => `<button type="button" class="hub-chip-btn" data-shop-place-chip="${escapeHtml(st)}">📍 ${escapeHtml(st)}</button>`).join('') +
@@ -5347,6 +5695,7 @@
 
       document.getElementById('hubSaveShopEditBtn')?.addEventListener('click', async () => {
         if (!editingShopItemId) return;
+        const targetId = editingShopItemId;
         const titleVal = String(document.getElementById('hubShopEditTitle')?.value || '').trim();
         if (!titleVal) {
           showToast('商品名を入力してください');
@@ -5355,25 +5704,13 @@
         const dateVal = String(document.getElementById('hubShopEditDate')?.value || '').trim();
         const placeVal = String(document.getElementById('hubShopEditPlace')?.value || '').trim();
         const memoVal = String(document.getElementById('hubShopEditMemo')?.value || '').trim();
-        const pStore = await ensurePaircalStore();
-        const ev = pStore.events && pStore.events[editingShopItemId];
-        if (!ev) { closeShopEditModal(); return; }
-        const nowIso = new Date().toISOString();
-        ev.title = titleVal;
-        ev.date = dateVal || ev.date || todayYmd();
-        ev.shoppingHasDate = Boolean(dateVal);
-        if (placeVal) ev.shoppingPlace = placeVal;
-        else delete ev.shoppingPlace;
-        if (memoVal) ev.memo = memoVal;
-        else delete ev.memo;
-        ev.googleTaskSynced = false;
-        ev.googleTaskSyncedBy = undefined;
-        ev.updatedAt = nowIso;
-        await savePaircalStore(pStore);
         closeShopEditModal();
-        await refreshCalendarCard(false);
-        notifyPaircalStoreChanged(true);
-        showToast(`✏️ 「${titleVal}」を更新しました（ふたりに同期）`);
+        await handleHomeUpdateShopping(targetId, {
+          title: titleVal,
+          date: dateVal,
+          place: placeVal,
+          memo: memoVal
+        });
       });
     }
 
@@ -6078,22 +6415,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.29',
+        url: './gas/ashiato_main_gas.gs?v=8.4.30',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.29',
+        url: './gas/paircal_sync_gas.gs?v=8.4.30',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.29',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.30',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.29',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.30',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }

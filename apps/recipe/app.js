@@ -1143,6 +1143,12 @@
       }
       throw new Error(msg);
     }
+    if (IS_HUB_EMBED && (
+      ['addTask', 'deleteTask', 'completeTask', 'bulkCompleteTasks', 'reopenTask', 'consumeRecipeIngredients', 'voiceApply'].includes(action) ||
+      (action === 'setStock' && payload && payload.addToTask)
+    )) {
+      try { window.parent.postMessage({ type: 'life-hub:shopping-list-changed' }, '*'); } catch {}
+    }
     return data;
   }
 
@@ -1363,9 +1369,6 @@
   }
 
   async function removeTaskOnly(taskId, labelName) {
-    if (IS_HUB_EMBED && labelName) {
-      try { window.parent.postMessage({ type: 'life-hub:remove-paircal-shopping', title: labelName }, '*'); } catch {}
-    }
     if (!taskId) return;
     const removed = state.tasks.find(t => t.id === taskId) || {};
     state.tasks = state.tasks.filter(t => t.id !== taskId);
@@ -1394,11 +1397,6 @@
     const localTaskRes = addTaskLocally(target.name, target);
     const localTempTask = localTaskRes.task || null;
     let canceledBeforeSync = false;
-    if (IS_HUB_EMBED && localTaskRes.added) {
-      try {
-        window.parent.postMessage({ type: 'life-hub:add-paircal-shopping', title: target.name, skipGas: true }, '*');
-      } catch {}
-    }
     saveCache();
     renderAll();
 
@@ -1458,9 +1456,6 @@
     target.updatedAt = new Date().toISOString();
     if (taskId) {
       state.tasks = state.tasks.filter(t => t.id !== taskId);
-      if (IS_HUB_EMBED && target.name) {
-        try { window.parent.postMessage({ type: 'life-hub:remove-paircal-shopping', title: target.name }, '*'); } catch {}
-      }
     }
     saveCache();
     renderAll();
@@ -1922,12 +1917,6 @@
 
   async function quickAddMissingToShopping(ingredientName) {
     const matched = matchIngredient(ingredientName);
-    const label = matched ? matched.name : ingredientName;
-    if (IS_HUB_EMBED) {
-      try {
-        window.parent.postMessage({ type: 'life-hub:add-paircal-shopping', title: label, skipGas: true }, '*');
-      } catch {}
-    }
     const prevTasks = cloneObj(state.tasks);
     const res = addTaskLocally(ingredientName, matched);
     saveCache();
@@ -4485,19 +4474,16 @@
           if (act === 'add-missing') {
             const names = String(actBtn.dataset.missing || '').split('||').filter(Boolean);
             const mDate = actBtn.dataset.mealDate || '';
-            names.forEach(nm => {
-              if (IS_HUB_EMBED) {
-                try {
-                  window.parent.postMessage({
-                    type: 'life-hub:add-paircal-shopping',
-                    title: nm,
-                    date: mDate,
-                    hasDate: Boolean(mDate),
-                    skipGas: true
-                  }, '*');
-                } catch {}
-              }
-            });
+            if (IS_HUB_EMBED && names.length > 0) {
+              try {
+                window.parent.postMessage({
+                  type: 'life-hub:add-shopping-items',
+                  items: names.map(nm => ({ title: nm, date: mDate }))
+                }, '*');
+              } catch {}
+            } else if (names.length > 0 && isLiveMode()) {
+              names.forEach(nm => { void quickAddMissingToShopping(nm); });
+            }
             showToast(`🛒 不足食材 ${names.length}品を共有買い物リストへ追加しました！`);
             return;
           }

@@ -1814,73 +1814,45 @@ function buildShoppingTaskNotes_(rawNotes) {
 }
 
 /**
- * ToDoタスク一覧を取得し、定番食材マスタと照合した情報を付与して返す
- * ※ペアカレ（@default）と「買い物リスト」の両方を統合取得し、タスク消失を防ぐ
+ * 買い物リスト一覧を正本スプレッドシート（03_買い物リスト）から取得し、定番食材マスタと照合した情報を付与して返す
+ * ※Google ToDoはGeminiからの入口専用として自動吸い上げのみ実行
  */
 function listTasks_(includeCompleted, masterItems, options) {
-  const targetLists = getTargetTaskLists_();
-  const primaryList = targetLists[0] || getOrCreateTaskList_();
   const masters = masterItems || getMasterItems_();
   const opts = options || {};
+  const ssRes = ss_getShoppingList_({
+    drainTodo: opts.drainTodo !== false,
+    forceDrain: Boolean(opts.forceDrain)
+  });
+  const rawItems = (ssRes && Array.isArray(ssRes.items)) ? ssRes.items : [];
   const completedCutoffMs = (includeCompleted && !opts.allCompleted)
     ? (Date.now() - 7 * 24 * 60 * 60 * 1000)
     : 0;
 
-  const rawItems = [];
-  const seenTaskIds = {};
-
-  targetLists.forEach(function (tl) {
-    const tlTitle = String(tl.title || '').trim();
-    const isDedicatedShoppingList = tlTitle === getConfig_().taskListTitle || /買い物|買う|ショッピング/i.test(tlTitle);
-    let pageToken = null;
-    for (let page = 0; page < 5; page++) {
-      const reqOpts = {
-        showCompleted: Boolean(includeCompleted),
-        showHidden: Boolean(includeCompleted),
-        maxResults: 100
-      };
-      // ※completedMin を API へ渡すと未完了タスクが落ちるケースがあるためJS側でフィルタする
-      if (pageToken) reqOpts.pageToken = pageToken;
-      try {
-        const resp = Tasks.Tasks.list(tl.id, reqOpts);
-        if (resp && Array.isArray(resp.items)) {
-          resp.items.forEach(function (it) {
-            if (!it || !it.id || !it.title || it.deleted || seenTaskIds[it.id]) return;
-            if (it.status === 'completed' && completedCutoffMs) {
-              const compMs = it.completed ? Date.parse(it.completed) : 0;
-              if (compMs && compMs < completedCutoffMs) return;
-            }
-            seenTaskIds[it.id] = true;
-            it._listId = tl.id;
-            it._isDedicatedShoppingList = isDedicatedShoppingList;
-            rawItems.push(it);
-          });
-        }
-        pageToken = (resp && resp.nextPageToken) ? resp.nextPageToken : null;
-        if (!pageToken) break;
-      } catch (err) {
-        Logger.log('タスク取得スキップ (' + tl.id + '): ' + err.message);
-        break;
-      }
-    }
-  });
-
   const items = [];
   rawItems.forEach(function (t) {
+    if (!t || !t.id || !t.title) return;
+    if (!includeCompleted && t.isCompleted) return;
+    if (t.isCompleted && completedCutoffMs) {
+      const compMs = t.completedAt ? Date.parse(t.completedAt) : 0;
+      if (compMs && compMs < completedCutoffMs) return;
+    }
     const cleanTitle = stripTaskActionSuffix_(t.title);
     const matched = matchIngredientByText_(cleanTitle, masters) || matchIngredientByText_(t.title, masters);
-    if (!opts.includeAllRawTasks && !isRecipeRelevantTask_(t.title, t.notes, matched, Boolean(t._isDedicatedShoppingList))) {
+    if (!opts.includeAllRawTasks && !isRecipeRelevantTask_(t.title, t.memo || '', matched, true)) {
       return;
     }
     items.push({
       id: t.id,
-      listId: t._listId || primaryList.id,
+      listId: 'ashiato_shopping_sheet',
       title: String(t.title || '').trim(),
-      notes: String(t.notes || '').trim(),
-      status: t.status || 'needsAction',
-      completed: t.status === 'completed',
-      completedAt: t.completed || '',
-      updatedAt: t.updated || '',
+      notes: String(t.memo || '').trim(),
+      place: String(t.place || '').trim(),
+      date: String(t.date || '').trim(),
+      status: t.isCompleted ? 'completed' : 'needsAction',
+      completed: Boolean(t.isCompleted),
+      completedAt: t.completedAt || '',
+      updatedAt: t.updatedAt || t.createdAt || '',
       ingredientId: matched ? matched.id : null,
       standardName: matched ? matched.name : null,
       category: matched ? matched.category : null
@@ -1888,14 +1860,14 @@ function listTasks_(includeCompleted, masterItems, options) {
   });
 
   return {
-    taskListId: primaryList.id,
-    taskListTitle: primaryList.title || '買い物リスト',
+    taskListId: 'ashiato_shopping_sheet',
+    taskListTitle: SS_SHOP_SHEET_NAME,
     items: items
   };
 }
 
 /**
- * 重複チェック付きでToDoリストへ買い物項目を追加（「〇〇買う」＋ペアカレ認識タグ付き）
+ * 重複チェック付きで正本スプレッドシート（03_買い物リスト）へ買い物項目を追加
  */
 function addTaskIfNotExists_(title, notes) {
   const cleanInput = stripTaskActionSuffix_(title);
@@ -1905,44 +1877,29 @@ function addTaskIfNotExists_(title, notes) {
 
   const masters = getMasterItems_();
   const matchedInput = matchIngredientByText_(cleanInput, masters);
-  const taskData = listTasks_(false, masters);
-  const normInput = normalizeText_(cleanInput);
-
-  for (let i = 0; i < taskData.items.length; i++) {
-    const existing = taskData.items[i];
-    const sameId = matchedInput && existing.ingredientId && matchedInput.id === existing.ingredientId;
-    const sameTitle = normalizeText_(stripTaskActionSuffix_(existing.title)) === normInput;
-    if (sameId || sameTitle) {
-      return {
-        added: false,
-        duplicate: true,
-        task: existing,
-        taskListTitle: taskData.taskListTitle
-      };
-    }
-  }
-
   const finalTitle = formatShoppingTaskTitle_(matchedInput ? matchedInput.name : cleanInput);
-  const finalNotes = buildShoppingTaskNotes_(notes);
-
-  const inserted = Tasks.Tasks.insert(
-    {
-      title: finalTitle,
-      notes: finalNotes
-    },
-    taskData.taskListId
+  const res = ss_addShoppingItems_(
+    [{ title: finalTitle, memo: String(notes || '').trim(), addedBy: 'recipe' }],
+    'recipe'
   );
+  const target = res.item || {
+    id: '',
+    title: finalTitle,
+    memo: String(notes || '').trim(),
+    isCompleted: false
+  };
 
   return {
-    added: true,
-    duplicate: false,
-    taskListTitle: taskData.taskListTitle,
+    added: Boolean(res.added),
+    duplicate: Boolean(res.duplicate),
+    taskListTitle: SS_SHOP_SHEET_NAME,
     task: {
-      id: inserted.id,
-      title: inserted.title,
-      notes: inserted.notes || '',
-      status: inserted.status || 'needsAction',
-      completed: false,
+      id: target.id,
+      listId: 'ashiato_shopping_sheet',
+      title: target.title,
+      notes: target.memo || '',
+      status: target.isCompleted ? 'completed' : 'needsAction',
+      completed: Boolean(target.isCompleted),
       ingredientId: matchedInput ? matchedInput.id : null,
       standardName: matchedInput ? matchedInput.name : null,
       category: matchedInput ? matchedInput.category : null
@@ -1951,81 +1908,86 @@ function addTaskIfNotExists_(title, notes) {
 }
 
 /**
- * タスクを削除する（「もう買わない」操作用）
+ * 買い物項目を物理削除する（「もう買わない」操作用）
  */
 function deleteTask_(taskId, listId) {
   if (!taskId) throw new Error('taskId が必要です。');
-  const lists = listId ? [{ id: listId }] : getTargetTaskLists_();
-  for (let i = 0; i < lists.length; i++) {
-    try {
-      Tasks.Tasks.remove(lists[i].id, taskId);
-      return { deleted: true, taskId: taskId, listId: lists[i].id };
-    } catch (err) {
-      // 次のリストを試す
-    }
-  }
-  throw new Error('指定タスクが見つかりませんでした: ' + taskId);
+  const res = ss_deleteShoppingItem_(taskId, '');
+  return {
+    deleted: Boolean(res && res.deletedCount > 0),
+    taskId: taskId,
+    listId: 'ashiato_shopping_sheet'
+  };
 }
 
 /**
- * 複数食材を重複チェック付きでToDoリストへ一括追加（マスタ＆ToDo取得を1回に集約して高速化）
+ * 複数食材を重複チェック付きで正本スプレッドシート（03_買い物リスト）へ一括追加
  */
 function addMultipleTasksIfNotExists_(titles, notes) {
   const results = [];
   if (!Array.isArray(titles) || titles.length === 0) return results;
 
   const masters = getMasterItems_();
-  const taskData = listTasks_(false, masters);
-  const existingItems = taskData.items.slice();
-  const finalNotes = buildShoppingTaskNotes_(notes || '');
+  const memoText = String(notes || '').trim();
+  const batchPayloads = [];
+  const metaList = [];
 
   titles.forEach(function (t) {
     const rawName = String(t || '').trim();
     const cleanInput = stripTaskActionSuffix_(rawName);
     if (!cleanInput) return;
-
     const matchedInput = matchIngredientByText_(cleanInput, masters);
-    const normInput = normalizeText_(cleanInput);
-
-    for (let i = 0; i < existingItems.length; i++) {
-      const existing = existingItems[i];
-      const sameId = matchedInput && existing.ingredientId && matchedInput.id === existing.ingredientId;
-      const sameTitle = normalizeText_(stripTaskActionSuffix_(existing.title)) === normInput;
-      if (sameId || sameTitle) {
-        results.push({
-          added: false,
-          duplicate: true,
-          task: existing,
-          taskListTitle: taskData.taskListTitle
-        });
-        return;
-      }
-    }
-
     const finalTitle = formatShoppingTaskTitle_(matchedInput ? matchedInput.name : cleanInput);
-    const inserted = Tasks.Tasks.insert(
-      {
-        title: finalTitle,
-        notes: finalNotes
-      },
-      taskData.taskListId
-    );
-    const newTaskObj = {
-      id: inserted.id,
-      title: inserted.title,
-      notes: inserted.notes || '',
-      status: inserted.status || 'needsAction',
-      completed: false,
-      ingredientId: matchedInput ? matchedInput.id : null,
-      standardName: matchedInput ? matchedInput.name : null,
-      category: matchedInput ? matchedInput.category : null
+    batchPayloads.push({
+      title: finalTitle,
+      memo: memoText,
+      addedBy: 'recipe'
+    });
+    metaList.push({
+      finalTitle: finalTitle,
+      normKey: ss_normShoppingKey_(finalTitle),
+      matchedInput: matchedInput
+    });
+  });
+
+  if (batchPayloads.length === 0) return results;
+  const res = ss_addShoppingItems_(batchPayloads, 'recipe');
+  const addedKeys = {};
+  (res.addedItems || []).forEach(function (it) {
+    addedKeys[ss_normShoppingKey_(it.title)] = it;
+  });
+  const allOpenByKey = {};
+  (res.items || []).forEach(function (it) {
+    if (!it.isCompleted) {
+      allOpenByKey[ss_normShoppingKey_(it.title)] = it;
+    }
+  });
+
+  metaList.forEach(function (m) {
+    const addedItem = addedKeys[m.normKey] || null;
+    const item = addedItem || allOpenByKey[m.normKey] || {
+      id: '',
+      title: m.finalTitle,
+      memo: memoText,
+      isCompleted: false
     };
-    existingItems.push(newTaskObj);
+    const isAdded = Boolean(addedItem);
+    if (isAdded) delete addedKeys[m.normKey];
     results.push({
-      added: true,
-      duplicate: false,
-      taskListTitle: taskData.taskListTitle,
-      task: newTaskObj
+      added: isAdded,
+      duplicate: !isAdded,
+      taskListTitle: SS_SHOP_SHEET_NAME,
+      task: {
+        id: item.id,
+        listId: 'ashiato_shopping_sheet',
+        title: item.title,
+        notes: item.memo || '',
+        status: 'needsAction',
+        completed: false,
+        ingredientId: m.matchedInput ? m.matchedInput.id : null,
+        standardName: m.matchedInput ? m.matchedInput.name : null,
+        category: m.matchedInput ? m.matchedInput.category : null
+      }
     });
   });
 
@@ -2033,47 +1995,24 @@ function addMultipleTasksIfNotExists_(titles, notes) {
 }
 
 /**
- * 指定タスクを完了にし、定番食材なら冷蔵庫在庫を自動で「あり」にする
+ * 指定項目を「購入済」にし、定番食材なら冷蔵庫在庫を自動で「あり」にする
  */
 function completeTaskAndSyncStock_(taskId, fallbackTitle, listId) {
-  const lists = listId ? [{ id: listId }] : getTargetTaskLists_();
   let title = String(fallbackTitle || '').trim();
   let completedAt = nowIso_();
+  let fridgeResult = null;
 
   if (taskId) {
-    for (let i = 0; i < lists.length; i++) {
-      try {
-        const current = Tasks.Tasks.get(lists[i].id, taskId);
-        title = String((current && current.title) || title).trim();
-        const patched = Tasks.Tasks.patch(
-          { status: 'completed', completed: completedAt },
-          lists[i].id,
-          taskId
-        );
-        completedAt = (patched && patched.completed) ? patched.completed : completedAt;
-        break;
-      } catch (err) {
-        // 次のリストを試す
-      }
+    const toggleRes = ss_toggleShoppingItem_(taskId, true, 'recipe');
+    if (toggleRes && toggleRes.item) {
+      title = toggleRes.item.title || title;
+      completedAt = toggleRes.item.completedAt || completedAt;
     }
+    fridgeResult = toggleRes ? toggleRes.fridgeResult : null;
   }
 
-  const cleanTitle = stripTaskActionSuffix_(title);
-  const matched = matchIngredientByText_(cleanTitle) || matchIngredientByText_(title);
-  let stockResult = null;
-  let autoCreatedItem = null;
-  if (matched) {
-    stockResult = bulkSetStockStatus_(
-      [{ ingredientId: matched.id, status: STOCK_STATUS.IN_STOCK, updatedAt: completedAt }],
-      completedAt
-    );
-  } else if (cleanTitle && !NON_FOOD_TASK_RE.test(cleanTitle)) {
-    const displayName = cleanDisplayFoodName_(cleanTitle);
-    const addedRes = addMasterItem_(displayName, normalizeMasterCategory_('', displayName), '', true);
-    if (addedRes && addedRes.item) {
-      autoCreatedItem = addedRes.item;
-      stockResult = { updated: [addedRes.item] };
-    }
+  if (!fridgeResult && title) {
+    fridgeResult = ss_syncCompletedTitleToFridgeSafe_(title, completedAt);
   }
 
   return {
@@ -2081,131 +2020,114 @@ function completeTaskAndSyncStock_(taskId, fallbackTitle, listId) {
     title: title,
     completed: true,
     completedAt: completedAt,
-    matchedIngredient: matched
-      ? { id: matched.id, name: matched.name, category: matched.category }
-      : (autoCreatedItem ? { id: autoCreatedItem.id, name: autoCreatedItem.name, category: autoCreatedItem.category, autoCreated: true } : null),
-    stockUpdated: stockResult ? stockResult.updated : []
+    matchedIngredient: (fridgeResult && fridgeResult.matchedIngredient) || null,
+    stockUpdated: (fridgeResult && fridgeResult.stockUpdated) || []
   };
 }
 
 /**
- * ペアカレ／統合アプリ側で買い物タスクを完了した際に、冷蔵庫在庫へ即時反映する
- * ・マスタ一致 → 在庫「あり」
- * ・マスタ未登録かつ日用品ではない食品・調味料 → 正しい9カテゴリで自動マスタ登録＋在庫「あり」
- * ・Google Tasks上の同一タスクがあればあわせて完了
+ * 買い物項目完了時に正本スプレッドシート＋冷蔵庫在庫へ即時反映する
  */
 function syncShoppingTaskCompleted_(rawTitle, taskId, listId) {
   const cleanTitle = stripTaskActionSuffix_(rawTitle);
-  if (!cleanTitle) {
+  if (!cleanTitle && !taskId) {
     return { synced: false, skippedReason: 'empty_title' };
   }
-  if (NON_FOOD_TASK_RE.test(cleanTitle)) {
-    return { synced: false, skippedReason: 'non_food', title: cleanTitle };
-  }
-
   const now = nowIso_();
-  const masters = getMasterItems_();
-  const matched = matchIngredientByText_(cleanTitle, masters) || matchIngredientByText_(rawTitle, masters);
-  let targetItem = null;
-  let autoCreated = false;
+  let taskCompleted = false;
+  let fridgeResult = null;
 
-  if (matched) {
-    bulkSetStockStatus_([{ ingredientId: matched.id, status: STOCK_STATUS.IN_STOCK, updatedAt: now }], now);
-    targetItem = { id: matched.id, name: matched.name, category: matched.category };
-  } else {
-    const displayName = cleanDisplayFoodName_(cleanTitle);
-    const inferredCat = normalizeMasterCategory_('', displayName);
-    const addedRes = addMasterItem_(displayName, inferredCat, '', true);
-    if (addedRes && addedRes.item) {
-      targetItem = { id: addedRes.item.id, name: addedRes.item.name, category: addedRes.item.category };
-      autoCreated = Boolean(addedRes.added);
-    }
+  if (taskId) {
+    try {
+      const res = ss_toggleShoppingItem_(taskId, true, 'app');
+      taskCompleted = Boolean(res && res.item);
+      fridgeResult = res ? res.fridgeResult : null;
+    } catch (ignore) {}
   }
 
-  // Google Tasks側にも未完了の同一タスクがあれば完了させる（失敗しても在庫反映は成功扱い）
-  let taskCompleted = false;
-  try {
-    if (taskId) {
-      const lists = listId ? [{ id: listId }].concat(getTargetTaskLists_()) : getTargetTaskLists_();
-      for (let i = 0; i < lists.length; i++) {
-        try {
-          Tasks.Tasks.patch({ status: 'completed', completed: now }, lists[i].id, taskId);
-          taskCompleted = true;
-          break;
-        } catch (err) {}
-      }
-    }
-    if (!taskCompleted && targetItem) {
-      const compRes = completeMatchingTasks_([targetItem.id], [targetItem.name, cleanTitle]);
-      taskCompleted = Array.isArray(compRes) && compRes.length > 0;
-    }
-  } catch (ignore) {}
+  if (!taskCompleted && cleanTitle) {
+    const matched = matchIngredientByText_(cleanTitle) || matchIngredientByText_(rawTitle);
+    const compRes = ss_completeMatchingByTitles_(matched ? [matched.id] : [], [cleanTitle, rawTitle]);
+    taskCompleted = Array.isArray(compRes) && compRes.length > 0;
+  }
 
+  if (!fridgeResult && cleanTitle) {
+    fridgeResult = ss_syncCompletedTitleToFridgeSafe_(cleanTitle, now);
+  }
+
+  const targetItem = (fridgeResult && fridgeResult.matchedIngredient) || null;
   return {
     synced: Boolean(targetItem),
-    autoCreated: autoCreated,
+    autoCreated: Boolean(targetItem && targetItem.autoCreated),
     taskCompleted: taskCompleted,
     item: targetItem
   };
 }
 
 /**
- * 複数タスクを1回のAPI呼び出しで一括完了＋冷蔵庫「あり」一括反映（連続チェック高速化＆取りこぼし防止）
+ * 複数項目を1回のAPI呼び出しで一括購入済＋冷蔵庫「あり」一括反映
  */
 function bulkCompleteTasksAndSyncStock_(items) {
   const list = Array.isArray(items) ? items : [];
   if (list.length === 0) {
-    return { completedCount: 0, stockUpdated: [] };
+    return { completedCount: 0, completedIds: [], stockUpdated: [] };
   }
-  const targetLists = getTargetTaskLists_();
+
   const masters = getMasterItems_();
   const now = nowIso_();
   const stockUpdates = [];
   const completedIds = [];
 
-  list.forEach(function (entry) {
-    const taskId = String((entry && entry.taskId) || '').trim();
-    const entryListId = String((entry && entry.listId) || '').trim();
-    let title = String((entry && entry.title) || '').trim();
-    if (taskId) {
-      const tryLists = entryListId ? [{ id: entryListId }].concat(targetLists) : targetLists;
-      for (let i = 0; i < tryLists.length; i++) {
-        try {
-          const patched = Tasks.Tasks.patch(
-            { status: 'completed', completed: now },
-            tryLists[i].id,
-            taskId
-          );
-          if (!title && patched && patched.title) title = patched.title;
-          completedIds.push(taskId);
-          break;
-        } catch (err) {
-          // 次のリストを試す
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    throw new Error('別の買い物更新が実行中です。少し待って再度お試しください。');
+  }
+  try {
+    const ctx = ss_getShoppingSheet_();
+    const rows = ss_readAllShoppingRows_(ctx.sheet);
+    const byId = {};
+    rows.forEach(function (r) { byId[r.id] = r; });
+
+    list.forEach(function (entry) {
+      const taskId = String((entry && entry.taskId) || '').trim();
+      let title = String((entry && entry.title) || '').trim();
+      if (taskId && byId[taskId]) {
+        const target = byId[taskId];
+        if (!title) title = target.title;
+        if (!target.isCompleted) {
+          target.isCompleted = true;
+          target.status = 'done';
+          target.updatedAt = now;
+          target.completedAt = now;
+          ctx.sheet.getRange(target.rowNum, 1, 1, SS_SHOP_HEADERS.length).setValues([ss_itemToRow_(target)]);
         }
+        completedIds.push(taskId);
       }
-    }
-    if (title) {
-      const cleanT = stripTaskActionSuffix_(title);
-      const matched = matchIngredientByText_(cleanT, masters) || matchIngredientByText_(title, masters);
-      if (matched) {
-        stockUpdates.push({
-          ingredientId: matched.id,
-          status: STOCK_STATUS.IN_STOCK,
-          updatedAt: now
-        });
-      } else if (cleanT && !NON_FOOD_TASK_RE.test(cleanT)) {
-        const displayName = cleanDisplayFoodName_(cleanT);
-        const addedRes = addMasterItem_(displayName, normalizeMasterCategory_('', displayName), '', true);
-        if (addedRes && addedRes.item && !addedRes.added) {
+      if (title) {
+        const cleanT = stripTaskActionSuffix_(title);
+        const matched = matchIngredientByText_(cleanT, masters) || matchIngredientByText_(title, masters);
+        if (matched) {
           stockUpdates.push({
-            ingredientId: addedRes.item.id,
+            ingredientId: matched.id,
             status: STOCK_STATUS.IN_STOCK,
             updatedAt: now
           });
+        } else if (cleanT && !NON_FOOD_TASK_RE.test(cleanT)) {
+          const displayName = cleanDisplayFoodName_(cleanT);
+          const addedRes = addMasterItem_(displayName, normalizeMasterCategory_('', displayName), '', true);
+          if (addedRes && addedRes.item && !addedRes.added) {
+            stockUpdates.push({
+              ingredientId: addedRes.item.id,
+              status: STOCK_STATUS.IN_STOCK,
+              updatedAt: now
+            });
+          }
         }
       }
-    }
-  });
+    });
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
 
   const stockResult = stockUpdates.length > 0 ? bulkSetStockStatus_(stockUpdates, now) : { updated: [] };
   return {
@@ -2216,28 +2138,19 @@ function bulkCompleteTasksAndSyncStock_(items) {
 }
 
 /**
- * 完了済みタスクを未完了に戻す（誤タップ取り消し用）
+ * 完了済み項目を未購入に戻す（誤タップ取り消し用）
  */
 function reopenTask_(taskId, listId) {
   if (!taskId) throw new Error('taskId が必要です。');
-  const lists = listId ? [{ id: listId }] : getTargetTaskLists_();
-  for (let i = 0; i < lists.length; i++) {
-    try {
-      const patched = Tasks.Tasks.patch(
-        { status: 'needsAction', completed: null },
-        lists[i].id,
-        taskId
-      );
-      return {
-        taskId: patched.id,
-        listId: lists[i].id,
-        title: patched.title,
-        completed: false,
-        status: patched.status
-      };
-    } catch (err) {}
-  }
-  throw new Error('指定タスクが見つかりませんでした: ' + taskId);
+  const res = ss_toggleShoppingItem_(taskId, false, 'recipe');
+  const item = (res && res.item) || { id: taskId, title: '' };
+  return {
+    taskId: item.id || taskId,
+    listId: 'ashiato_shopping_sheet',
+    title: item.title || '',
+    completed: false,
+    status: 'needsAction'
+  };
 }
 
 /**
@@ -2383,35 +2296,10 @@ function syncCompletedTasksToInventory_(force) {
 }
 
 /**
- * 購入された食材リストに一致する未完了ToDoタスクを自動で完了にする（レシート・音声購入用）
+ * 購入された食材リストに一致する未購入項目を正本スプレッドシート（03_買い物リスト）で自動で「購入済」にする（レシート・音声購入用）
  */
 function completeMatchingTasks_(ingredientIds, names) {
-  const idSet = {};
-  (ingredientIds || []).forEach(function (id) { if (id) idSet[id] = true; });
-  const nameNormSet = {};
-  (names || []).forEach(function (n) {
-    const k = normalizeText_(stripTaskActionSuffix_(n));
-    if (k) nameNormSet[k] = true;
-  });
-
-  const taskData = listTasks_(false);
-  const completedTitles = [];
-  const now = nowIso_();
-
-  taskData.items.forEach(function (t) {
-    if (t.completed) return;
-    const hitById = t.ingredientId && idSet[t.ingredientId];
-    const hitByName = nameNormSet[normalizeText_(stripTaskActionSuffix_(t.title))];
-    if (hitById || hitByName) {
-      try {
-        Tasks.Tasks.patch({ status: 'completed', completed: now }, t.listId || taskData.taskListId, t.id);
-        completedTitles.push(t.title);
-      } catch (err) {
-        Logger.log('タスク自動完了スキップ (' + t.title + '): ' + err.message);
-      }
-    }
-  });
-  return completedTitles;
+  return ss_completeMatchingByTitles_(ingredientIds, names);
 }
 
 
@@ -4784,9 +4672,15 @@ function resetStalePerishables_(days) {
 }
 
 /**
- * 【定期トリガー用】1時間ごとに実行：完了済みToDoタスクを在庫「あり」に自動反映
+ * 【定期トリガー用】1時間ごとに実行：Google ToDo吸い上げ・7日経過購入済のお掃除・在庫自動反映
  */
 function runHourlyTaskSync() {
+  try {
+    const shopRes = ss_getShoppingList_({ drainTodo: true, forceDrain: true });
+    Logger.log('[runHourlyTaskSync] shopping drained=' + (shopRes ? shopRes.drainedCount : 0) + ' active=' + (shopRes ? shopRes.activeCount : 0));
+  } catch (shopErr) {
+    Logger.log('[runHourlyTaskSync] shopping sync skip: ' + shopErr.message);
+  }
   const res = syncCompletedTasksToInventory_();
   Logger.log('[runHourlyTaskSync] updated=' + res.updatedCount + ' / at=' + res.syncedAt);
   return res;
@@ -4916,6 +4810,12 @@ function doGet(e) {
         version: APP_VERSION,
         tasks: tasks
       });
+    }
+
+    if (action === 'shoppingList') {
+      const drainTodo = params.drain !== '0' && params.drain !== 'false';
+      const forceDrain = params.forceDrain === '1' || params.forceDrain === 'true';
+      return jsonResponse_(ss_getShoppingList_({ drainTodo: drainTodo, forceDrain: forceDrain }));
     }
 
     if (action === 'photo') {
@@ -5517,6 +5417,45 @@ function handlePostAction_(body) {
     action === 'loadGoshuinPhoto'
   ) {
     return pb_handlePersonalDriveAction_(action, body);
+  }
+
+  // 15. あしあと共有買い物リスト 正本API（01_あしあと / 03_買い物リスト）
+  if (action === 'shoppingList') {
+    return ss_getShoppingList_({
+      drainTodo: body.drainTodo !== false,
+      forceDrain: Boolean(body.forceDrain)
+    });
+  }
+  if (action === 'shoppingAdd') {
+    const itemsArg = Array.isArray(body.items) ? body.items : [{
+      title: body.title || body.name || '',
+      place: body.place || body.shoppingPlace || '',
+      date: body.date || '',
+      memo: body.memo || body.notes || '',
+      addedBy: body.addedBy || '',
+      sourceId: body.sourceId || ''
+    }];
+    return ss_addShoppingItems_(itemsArg, String(body.addedBy || '').trim());
+  }
+  if (action === 'shoppingToggle') {
+    return ss_toggleShoppingItem_(body.id || '', Boolean(body.completed), String(body.updatedBy || '').trim());
+  }
+  if (action === 'shoppingUpdate') {
+    return ss_updateShoppingItem_(body);
+  }
+  if (action === 'shoppingDelete') {
+    return ss_deleteShoppingItem_(body.id || '', body.title || '');
+  }
+  if (action === 'shoppingClearDone') {
+    return ss_clearShoppingByStatus_(true);
+  }
+  if (action === 'shoppingClearOpen') {
+    return ss_clearShoppingByStatus_(false);
+  }
+  if (action === 'shoppingCompleteByTitles') {
+    const titles = Array.isArray(body.titles) ? body.titles : (body.title ? [body.title] : []);
+    const completedTitles = ss_completeMatchingByTitles_([], titles);
+    return Object.assign({ completedTitles: completedTitles }, ss_getShoppingList_({ drainTodo: false }));
   }
 
   throw new Error('未対応の POST action です: ' + action);
@@ -7036,3 +6975,765 @@ function pb_handlePersonalDriveAction_(action, body) {
     try { lock.releaseLock(); } catch (ignore) {}
   }
 }
+
+// ============================================================
+// 🛒 あしあと共有買い物リスト 正本（01_あしあと / 03_買い物リスト スプレッドシート1本化）
+// ・削除＆購入済み一括削除は物理削除、さらに購入済み7日経過で自動お掃除（常に超軽量）
+// ・Google ToDoはGeminiからの入口専用（取り込み直後にToDo側を完了にし衝突・復活を根絶）
+// ============================================================
+
+const SS_SHOP_ROOT_FOLDER_ID = '1I_BjbvVkvhJO_6NmPepiOhHEYx5jwwTw'; // 01_あしあと
+const SS_SHOP_SPREADSHEET_NAME = '03_買い物リスト';
+const SS_SHOP_SHEET_NAME = '買い物リスト';
+const SS_SHOP_PROP_ID_KEY = 'ASHIATO_SHOPPING_SS_ID';
+const SS_SHOP_DONE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 購入済み7日で自動物理削除
+const SS_SHOP_HEADERS = [
+  'ID',
+  '品名',
+  '状態',
+  '買う場所',
+  '買う予定日',
+  'メモ',
+  '登録者',
+  '作成日時',
+  '更新日時',
+  '完了日時',
+  'ソースID'
+];
+
+function ss_getOrCreateShoppingSpreadsheet_() {
+  const props = PropertiesService.getScriptProperties();
+  const savedId = String(props.getProperty(SS_SHOP_PROP_ID_KEY) || '').trim();
+  if (savedId) {
+    try {
+      const f = DriveApp.getFileById(savedId);
+      if (f && !f.isTrashed()) {
+        return SpreadsheetApp.openById(savedId);
+      }
+    } catch (ignore) {}
+  }
+
+  let rootFolder = null;
+  try {
+    rootFolder = DriveApp.getFolderById(SS_SHOP_ROOT_FOLDER_ID);
+  } catch (ignore) {
+    rootFolder = DriveApp.getRootFolder();
+  }
+
+  const it = rootFolder.getFilesByName(SS_SHOP_SPREADSHEET_NAME);
+  while (it.hasNext()) {
+    const file = it.next();
+    if (!file.isTrashed() && file.getMimeType() === MimeType.GOOGLE_SHEETS) {
+      props.setProperty(SS_SHOP_PROP_ID_KEY, file.getId());
+      return SpreadsheetApp.openById(file.getId());
+    }
+  }
+
+  const created = SpreadsheetApp.create(SS_SHOP_SPREADSHEET_NAME);
+  try {
+    const createdFile = DriveApp.getFileById(created.getId());
+    createdFile.moveTo(rootFolder);
+  } catch (moveErr) {
+    Logger.log('03_買い物リスト フォルダ移動スキップ: ' + moveErr.message);
+  }
+  const sh = created.getSheets()[0];
+  sh.setName(SS_SHOP_SHEET_NAME);
+  sh.getRange(1, 1, 1, SS_SHOP_HEADERS.length).setValues([SS_SHOP_HEADERS]);
+  sh.getRange(1, 1, 1, SS_SHOP_HEADERS.length)
+    .setFontWeight('bold')
+    .setBackground('#1E293B')
+    .setFontColor('#FFFFFF');
+  sh.setFrozenRows(1);
+  try {
+    sh.setColumnWidth(1, 150);
+    sh.setColumnWidth(2, 220);
+    sh.setColumnWidth(3, 80);
+    sh.setColumnWidth(4, 120);
+    sh.setColumnWidth(5, 110);
+    sh.setColumnWidth(6, 220);
+  } catch (ignore) {}
+  props.setProperty(SS_SHOP_PROP_ID_KEY, created.getId());
+  return created;
+}
+
+function ss_getShoppingSheet_() {
+  const ss = ss_getOrCreateShoppingSpreadsheet_();
+  let sh = ss.getSheetByName(SS_SHOP_SHEET_NAME);
+  if (!sh) {
+    sh = ss.insertSheet(SS_SHOP_SHEET_NAME);
+  }
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, SS_SHOP_HEADERS.length).setValues([SS_SHOP_HEADERS]);
+    sh.getRange(1, 1, 1, SS_SHOP_HEADERS.length)
+      .setFontWeight('bold')
+      .setBackground('#1E293B')
+      .setFontColor('#FFFFFF');
+    sh.setFrozenRows(1);
+  }
+  return { ss: ss, sheet: sh };
+}
+
+function ss_cleanShoppingTitle_(raw) {
+  let s = String(raw || '').trim();
+  s = s.replace(/^(?:🛒|🛍️?|✅|⬜)\s*/g, '').trim();
+  s = s.replace(/^[【\[]?(?:買い物|買うもの)[】\]]?\s*/g, '').trim();
+  s = s.replace(/\s*(?:を買う|買ってくる|買ってきて|買う|購入する|購入)$/, '').trim();
+  return s;
+}
+
+function ss_normShoppingKey_(raw) {
+  const clean = ss_cleanShoppingTitle_(raw);
+  if (!clean) return '';
+  return normalizeText_(clean);
+}
+
+function ss_formatDateCell_(val) {
+  if (!val) return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, 'Asia/Tokyo', 'yyyy-MM-dd');
+  }
+  const s = String(val).trim();
+  const m = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+  return '';
+}
+
+function ss_rowToShoppingItem_(row, rowNum) {
+  const id = String(row[0] || '').trim();
+  const title = String(row[1] || '').trim();
+  const statusStr = String(row[2] || '未購入').trim();
+  const isCompleted = statusStr === '購入済' || statusStr === 'done' || statusStr === 'completed';
+  const place = String(row[3] || '').trim();
+  const date = ss_formatDateCell_(row[4]);
+  const memo = String(row[5] || '').trim();
+  const addedBy = String(row[6] || '').trim();
+  const createdAt = String(row[7] || '').trim();
+  const updatedAt = String(row[8] || createdAt || '').trim();
+  const completedAt = String(row[9] || '').trim();
+  const sourceId = String(row[10] || '').trim();
+  return {
+    id: id,
+    rowNum: rowNum,
+    title: title,
+    status: isCompleted ? 'done' : 'open',
+    isCompleted: isCompleted,
+    place: place,
+    date: date,
+    hasDate: Boolean(date),
+    memo: memo,
+    addedBy: addedBy,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+    completedAt: completedAt,
+    sourceId: sourceId
+  };
+}
+
+function ss_itemToRow_(it) {
+  return [
+    it.id,
+    it.title,
+    it.isCompleted ? '購入済' : '未購入',
+    it.place || '',
+    it.date || '',
+    it.memo || '',
+    it.addedBy || '',
+    it.createdAt || nowIso_(),
+    it.updatedAt || nowIso_(),
+    it.isCompleted ? (it.completedAt || nowIso_()) : '',
+    it.sourceId || ''
+  ];
+}
+
+function ss_readAllShoppingRows_(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  const values = sheet.getRange(2, 1, lastRow - 1, SS_SHOP_HEADERS.length).getValues();
+  const out = [];
+  for (let i = 0; i < values.length; i++) {
+    const id = String(values[i][0] || '').trim();
+    const title = String(values[i][1] || '').trim();
+    if (!id && !title) continue;
+    out.push(ss_rowToShoppingItem_(values[i], i + 2));
+  }
+  return out;
+}
+
+function ss_purgeOldCompletedRows_(sheet, force) {
+  const cache = CacheService.getScriptCache();
+  const cacheKey = 'ashiato_shop_purge_ts_v1';
+  if (!force) {
+    try {
+      if (cache.get(cacheKey)) return 0;
+    } catch (ignore) {}
+  }
+  const items = ss_readAllShoppingRows_(sheet);
+  const cutoffMs = Date.now() - SS_SHOP_DONE_TTL_MS;
+  const rowsToDelete = [];
+  items.forEach(function (it) {
+    if (!it.isCompleted) return;
+    const ts = Date.parse(it.completedAt || it.updatedAt || it.createdAt || '') || 0;
+    if (ts > 0 && ts < cutoffMs) {
+      rowsToDelete.push(it.rowNum);
+    }
+  });
+  rowsToDelete.sort(function (a, b) { return b - a; });
+  rowsToDelete.forEach(function (r) {
+    try { sheet.deleteRow(r); } catch (ignore) {}
+  });
+  try { cache.put(cacheKey, '1', 3600); } catch (ignore) {}
+  return rowsToDelete.length;
+}
+
+function ss_parseTodoPlaceAndMemo_(rawTitle, rawNotes) {
+  let title = String(rawTitle || '').trim();
+  let place = '';
+  let memo = String(rawNotes || '')
+    .replace(/\n?\[PAIRCAL_ID:[^\]]*\]/g, '')
+    .replace(/\n?\[PAIRCAL_SHOPPING:[^\]]*\]/g, '')
+    .trim();
+
+  // "品名 | 場所" 形式（Geminiコードブロック由来）
+  const pipeIdx = title.indexOf('|');
+  if (pipeIdx > 0) {
+    const pPart = title.slice(pipeIdx + 1).trim();
+    title = title.slice(0, pipeIdx).trim();
+    if (pPart) place = pPart;
+  }
+
+  // メモ内の "📍 場所" 抽出
+  const placeMatch = memo.match(/📍\s*([^\n]+)/);
+  if (placeMatch && placeMatch[1]) {
+    if (!place) place = placeMatch[1].trim();
+    memo = memo.replace(/\n?📍\s*[^\n]+/g, '').trim();
+  }
+
+  return {
+    title: ss_cleanShoppingTitle_(title),
+    place: place,
+    memo: memo
+  };
+}
+
+function ss_drainYutoGoogleTodo_(sheet, forceDrain) {
+  const cache = CacheService.getScriptCache();
+  const throttleKey = 'ashiato_yuto_todo_drain_ts_v1';
+  if (!forceDrain) {
+    try {
+      if (cache.get(throttleKey)) return 0;
+    } catch (ignore) {}
+  }
+
+  let listsResp = null;
+  try {
+    listsResp = Tasks.Tasklists.list({ maxResults: 50 });
+  } catch (err) {
+    Logger.log('Yuto ToDoリスト取得スキップ: ' + err.message);
+    return 0;
+  }
+  const allLists = (listsResp && listsResp.items) ? listsResp.items : [];
+  if (allLists.length === 0) return 0;
+
+  const cfg = getConfig_();
+  const targetTitle = cfg.taskListTitle || DEFAULT_TASK_LIST_TITLE;
+  const toDrain = [];
+
+  for (let li = 0; li < allLists.length; li++) {
+    const tl = allLists[li];
+    if (!tl || !tl.id) continue;
+    const tlTitle = String(tl.title || '').trim();
+    const isDedicatedShopList = tlTitle === targetTitle || /買い物|買う|ショッピング/i.test(tlTitle);
+    const isDefaultList = li === 0;
+    if (!isDedicatedShopList && !isDefaultList) continue;
+
+    let pageToken = null;
+    do {
+      const opts = { showCompleted: false, showHidden: false, maxResults: 100 };
+      if (pageToken) opts.pageToken = pageToken;
+      let res = null;
+      try {
+        res = Tasks.Tasks.list(tl.id, opts);
+      } catch (err) {
+        break;
+      }
+      const tasks = (res && res.items) ? res.items : [];
+      for (let ti = 0; ti < tasks.length; ti++) {
+        const t = tasks[ti];
+        if (!t || !t.id || t.deleted || t.status === 'completed') continue;
+        const rawTitle = String(t.title || '').trim();
+        const rawNotes = String(t.notes || '').trim();
+        if (!rawTitle) continue;
+        // デフォルトリスト（マイタスク）からは明示的な買い物印があるものだけ吸い上げ、個人タスクは絶対に触らない
+        if (!isDedicatedShopList) {
+          const explicitShop = /^(?:🛒|🛍️)/.test(rawTitle) || rawNotes.indexOf('[PAIRCAL_SHOPPING:') !== -1;
+          if (!explicitShop) continue;
+        }
+        toDrain.push({ task: t, listId: tl.id });
+      }
+      pageToken = (res && res.nextPageToken) ? res.nextPageToken : null;
+    } while (pageToken);
+  }
+
+  try { cache.put(throttleKey, '1', 6); } catch (ignore) {}
+  if (toDrain.length === 0) return 0;
+
+  const existing = ss_readAllShoppingRows_(sheet);
+  const openKeys = {};
+  const knownSourceIds = {};
+  existing.forEach(function (it) {
+    if (it.sourceId) knownSourceIds[it.sourceId] = true;
+    if (!it.isCompleted) {
+      const k = ss_normShoppingKey_(it.title);
+      if (k) openKeys[k] = true;
+    }
+  });
+
+  const nowIso = nowIso_();
+  const rowsToAppend = [];
+  const drainedTasks = [];
+
+  for (let i = 0; i < toDrain.length; i++) {
+    const entry = toDrain[i];
+    const t = entry.task;
+    const sourceId = 'yuto:' + t.id;
+    const parsed = ss_parseTodoPlaceAndMemo_(t.title, t.notes);
+    if (!parsed.title) continue;
+    const normKey = ss_normShoppingKey_(parsed.title);
+    const dueDate = t.due ? String(t.due).slice(0, 10) : '';
+
+    if (!knownSourceIds[sourceId] && (!normKey || !openKeys[normKey])) {
+      const newId = 'shop_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6) + '_' + i;
+      const newItem = {
+        id: newId,
+        title: parsed.title,
+        isCompleted: false,
+        place: parsed.place,
+        date: dueDate,
+        memo: parsed.memo,
+        addedBy: 'yuto(Gemini)',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        completedAt: '',
+        sourceId: sourceId
+      };
+      rowsToAppend.push(ss_itemToRow_(newItem));
+      if (normKey) openKeys[normKey] = true;
+      knownSourceIds[sourceId] = true;
+    }
+    drainedTasks.push(entry);
+  }
+
+  if (rowsToAppend.length > 0) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, rowsToAppend.length, SS_SHOP_HEADERS.length).setValues(rowsToAppend);
+  }
+
+  // 吸い上げ完了したGoogle ToDoタスクは即「完了」にして入口をクリア（二度と衝突・復活しない）
+  for (let j = 0; j < drainedTasks.length; j++) {
+    const d = drainedTasks[j];
+    try {
+      Tasks.Tasks.patch({ status: 'completed', completed: nowIso }, d.listId, d.task.id);
+    } catch (err) {
+      Logger.log('Yuto ToDo吸い上げ後完了スキップ (' + d.task.title + '): ' + err.message);
+    }
+  }
+
+  return rowsToAppend.length;
+}
+
+function ss_sortShoppingItems_(items) {
+  return items.slice().sort(function (a, b) {
+    if (a.isCompleted !== b.isCompleted) return a.isCompleted ? 1 : -1;
+    if (!a.isCompleted) {
+      const da = a.date || '9999-12-31';
+      const db = b.date || '9999-12-31';
+      if (da !== db) return da.localeCompare(db);
+    }
+    return String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || ''));
+  });
+}
+
+function ss_stripRowNum_(items) {
+  return items.map(function (it) {
+    return {
+      id: it.id,
+      title: it.title,
+      status: it.status,
+      isCompleted: it.isCompleted,
+      place: it.place,
+      date: it.date,
+      hasDate: Boolean(it.date),
+      memo: it.memo,
+      addedBy: it.addedBy,
+      createdAt: it.createdAt,
+      updatedAt: it.updatedAt,
+      completedAt: it.completedAt,
+      sourceId: it.sourceId
+    };
+  });
+}
+
+function ss_getShoppingList_(options) {
+  options = options || {};
+  const ctx = ss_getShoppingSheet_();
+  let drainedCount = 0;
+  if (options.drainTodo !== false) {
+    const lock = LockService.getScriptLock();
+    if (lock.tryLock(6000)) {
+      try {
+        drainedCount = ss_drainYutoGoogleTodo_(ctx.sheet, Boolean(options.forceDrain));
+        ss_purgeOldCompletedRows_(ctx.sheet, false);
+      } finally {
+        try { lock.releaseLock(); } catch (ignore) {}
+      }
+    }
+  }
+  const items = ss_sortShoppingItems_(ss_readAllShoppingRows_(ctx.sheet));
+  const cleanItems = ss_stripRowNum_(items);
+  return {
+    ok: true,
+    status: 'ok',
+    version: APP_VERSION,
+    spreadsheetId: ctx.ss.getId(),
+    spreadsheetUrl: ctx.ss.getUrl(),
+    drainedCount: drainedCount,
+    activeCount: cleanItems.filter(function (i) { return !i.isCompleted; }).length,
+    doneCount: cleanItems.filter(function (i) { return i.isCompleted; }).length,
+    items: cleanItems
+  };
+}
+
+function ss_addShoppingItems_(rawList, defaultAddedBy) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    throw new Error('別の買い物更新が実行中です。少し待って再度お試しください。');
+  }
+  try {
+    const ctx = ss_getShoppingSheet_();
+    const existing = ss_readAllShoppingRows_(ctx.sheet);
+    const openByKey = {};
+    const knownBySourceId = {};
+    existing.forEach(function (it) {
+      if (it.sourceId) knownBySourceId[it.sourceId] = it;
+      if (!it.isCompleted) {
+        const k = ss_normShoppingKey_(it.title);
+        if (k) openByKey[k] = it;
+      }
+    });
+
+    const list = Array.isArray(rawList) ? rawList : [rawList];
+    const nowIso = nowIso_();
+    const rowsToAppend = [];
+    const addedItems = [];
+    const duplicateItems = [];
+
+    for (let i = 0; i < list.length; i++) {
+      const req = list[i];
+      if (!req) continue;
+      const rawTitle = typeof req === 'string' ? req : (req.title || req.name || '');
+      const title = ss_cleanShoppingTitle_(rawTitle);
+      if (!title) continue;
+      const place = typeof req === 'object' ? String(req.place || req.shoppingPlace || '').trim() : '';
+      const date = typeof req === 'object' ? ss_formatDateCell_(req.date || '') : '';
+      const memo = typeof req === 'object' ? String(req.memo || req.notes || '').trim() : '';
+      const addedBy = typeof req === 'object' && req.addedBy ? String(req.addedBy).trim() : (defaultAddedBy || '');
+      const sourceId = typeof req === 'object' ? String(req.sourceId || '').trim() : '';
+      const key = ss_normShoppingKey_(title);
+
+      const dup = (sourceId && knownBySourceId[sourceId]) || (key && openByKey[key]) || null;
+      if (dup) {
+        // 既存未購入アイテムに場所・日付が新しく付いていれば補完更新（購入済みは復活させない）
+        if (!dup.isCompleted) {
+          let patched = false;
+          if (place && !dup.place) { dup.place = place; patched = true; }
+          if (date && !dup.date) { dup.date = date; dup.hasDate = true; patched = true; }
+          if (memo && !dup.memo) { dup.memo = memo; patched = true; }
+          if (patched && dup.rowNum) {
+            dup.updatedAt = nowIso;
+            ctx.sheet.getRange(dup.rowNum, 1, 1, SS_SHOP_HEADERS.length).setValues([ss_itemToRow_(dup)]);
+          }
+        }
+        duplicateItems.push(dup);
+        continue;
+      }
+
+      const newItem = {
+        id: 'shop_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6) + '_' + i,
+        title: title,
+        status: 'open',
+        isCompleted: false,
+        place: place,
+        date: date,
+        hasDate: Boolean(date),
+        memo: memo,
+        addedBy: addedBy,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        completedAt: '',
+        sourceId: sourceId
+      };
+      rowsToAppend.push(ss_itemToRow_(newItem));
+      addedItems.push(newItem);
+      if (key) openByKey[key] = newItem;
+      if (sourceId) knownBySourceId[sourceId] = newItem;
+    }
+
+    if (rowsToAppend.length > 0) {
+      ctx.sheet.getRange(ctx.sheet.getLastRow() + 1, 1, rowsToAppend.length, SS_SHOP_HEADERS.length).setValues(rowsToAppend);
+    }
+
+    const allItems = ss_stripRowNum_(ss_sortShoppingItems_(ss_readAllShoppingRows_(ctx.sheet)));
+    return {
+      ok: true,
+      status: 'ok',
+      version: APP_VERSION,
+      added: addedItems.length > 0,
+      duplicate: addedItems.length === 0 && duplicateItems.length > 0,
+      addedCount: addedItems.length,
+      item: addedItems[0] || duplicateItems[0] || null,
+      addedItems: addedItems,
+      items: allItems
+    };
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
+}
+
+function ss_syncCompletedTitleToFridgeSafe_(rawTitle, completedAt) {
+  try {
+    const cleanTitle = ss_cleanShoppingTitle_(rawTitle);
+    if (!cleanTitle) return { synced: false };
+    const matched = matchIngredientByText_(cleanTitle) || matchIngredientByText_(rawTitle);
+    if (matched) {
+      const stockResult = bulkSetStockStatus_(
+        [{ ingredientId: matched.id, status: STOCK_STATUS.IN_STOCK, updatedAt: completedAt }],
+        completedAt
+      );
+      return {
+        synced: true,
+        matchedIngredient: { id: matched.id, name: matched.name, category: matched.category },
+        stockUpdated: stockResult ? stockResult.updated : []
+      };
+    }
+    if (!NON_FOOD_TASK_RE.test(cleanTitle)) {
+      const displayName = cleanDisplayFoodName_(cleanTitle);
+      const addedRes = addMasterItem_(displayName, normalizeMasterCategory_('', displayName), '', true);
+      if (addedRes && addedRes.item) {
+        return {
+          synced: true,
+          matchedIngredient: {
+            id: addedRes.item.id,
+            name: addedRes.item.name,
+            category: addedRes.item.category,
+            autoCreated: true
+          },
+          stockUpdated: [addedRes.item]
+        };
+      }
+    }
+    return { synced: false, skippedReason: 'non_food' };
+  } catch (err) {
+    Logger.log('冷蔵庫自動連動スキップ (' + rawTitle + '): ' + err.message);
+    return { synced: false, error: err.message };
+  }
+}
+
+function ss_toggleShoppingItem_(id, completed, updatedBy) {
+  const targetId = String(id || '').trim();
+  if (!targetId) throw new Error('id が必要です。');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    throw new Error('別の買い物更新が実行中です。少し待って再度お試しください。');
+  }
+  try {
+    const ctx = ss_getShoppingSheet_();
+    const rows = ss_readAllShoppingRows_(ctx.sheet);
+    let target = null;
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].id === targetId) {
+        target = rows[i];
+        break;
+      }
+    }
+    if (!target) {
+      const all = ss_stripRowNum_(ss_sortShoppingItems_(rows));
+      return { ok: true, status: 'ok', notFound: true, items: all };
+    }
+
+    const wantDone = Boolean(completed);
+    const nowIso = nowIso_();
+    target.isCompleted = wantDone;
+    target.status = wantDone ? 'done' : 'open';
+    target.updatedAt = nowIso;
+    target.completedAt = wantDone ? nowIso : '';
+    ctx.sheet.getRange(target.rowNum, 1, 1, SS_SHOP_HEADERS.length).setValues([ss_itemToRow_(target)]);
+
+    let fridgeResult = null;
+    if (wantDone) {
+      fridgeResult = ss_syncCompletedTitleToFridgeSafe_(target.title, nowIso);
+    }
+
+    const allItems = ss_stripRowNum_(ss_sortShoppingItems_(ss_readAllShoppingRows_(ctx.sheet)));
+    return {
+      ok: true,
+      status: 'ok',
+      version: APP_VERSION,
+      item: ss_stripRowNum_([target])[0],
+      fridgeResult: fridgeResult,
+      items: allItems
+    };
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
+}
+
+function ss_updateShoppingItem_(body) {
+  const targetId = String((body && body.id) || '').trim();
+  if (!targetId) throw new Error('id が必要です。');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    throw new Error('別の買い物更新が実行中です。少し待って再度お試しください。');
+  }
+  try {
+    const ctx = ss_getShoppingSheet_();
+    const rows = ss_readAllShoppingRows_(ctx.sheet);
+    let target = null;
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].id === targetId) {
+        target = rows[i];
+        break;
+      }
+    }
+    if (!target) throw new Error('対象の買い物アイテムが見つかりません: ' + targetId);
+
+    if (body.title !== undefined) {
+      const cleaned = ss_cleanShoppingTitle_(body.title);
+      if (cleaned) target.title = cleaned;
+    }
+    if (body.place !== undefined) target.place = String(body.place || '').trim();
+    if (body.date !== undefined) {
+      target.date = ss_formatDateCell_(body.date);
+      target.hasDate = Boolean(target.date);
+    }
+    if (body.memo !== undefined) target.memo = String(body.memo || '').trim();
+    target.updatedAt = nowIso_();
+
+    ctx.sheet.getRange(target.rowNum, 1, 1, SS_SHOP_HEADERS.length).setValues([ss_itemToRow_(target)]);
+    const allItems = ss_stripRowNum_(ss_sortShoppingItems_(ss_readAllShoppingRows_(ctx.sheet)));
+    return {
+      ok: true,
+      status: 'ok',
+      version: APP_VERSION,
+      item: ss_stripRowNum_([target])[0],
+      items: allItems
+    };
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
+}
+
+function ss_deleteShoppingItem_(id, rawTitle) {
+  const targetId = String(id || '').trim();
+  const targetKey = ss_normShoppingKey_(rawTitle || '');
+  if (!targetId && !targetKey) throw new Error('id または title が必要です。');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    throw new Error('別の買い物更新が実行中です。少し待って再度お試しください。');
+  }
+  try {
+    const ctx = ss_getShoppingSheet_();
+    const rows = ss_readAllShoppingRows_(ctx.sheet);
+    const toDelete = [];
+    rows.forEach(function (it) {
+      if (targetId && it.id === targetId) {
+        toDelete.push(it.rowNum);
+      } else if (!targetId && targetKey && !it.isCompleted && ss_normShoppingKey_(it.title) === targetKey) {
+        toDelete.push(it.rowNum);
+      }
+    });
+    toDelete.sort(function (a, b) { return b - a; });
+    toDelete.forEach(function (r) { ctx.sheet.deleteRow(r); });
+
+    const allItems = ss_stripRowNum_(ss_sortShoppingItems_(ss_readAllShoppingRows_(ctx.sheet)));
+    return {
+      ok: true,
+      status: 'ok',
+      version: APP_VERSION,
+      deletedCount: toDelete.length,
+      items: allItems
+    };
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
+}
+
+function ss_clearShoppingByStatus_(targetDone) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    throw new Error('別の買い物更新が実行中です。少し待って再度お試しください。');
+  }
+  try {
+    const ctx = ss_getShoppingSheet_();
+    const rows = ss_readAllShoppingRows_(ctx.sheet);
+    const toDelete = [];
+    rows.forEach(function (it) {
+      if (Boolean(it.isCompleted) === Boolean(targetDone)) {
+        toDelete.push(it.rowNum);
+      }
+    });
+    toDelete.sort(function (a, b) { return b - a; });
+    toDelete.forEach(function (r) { ctx.sheet.deleteRow(r); });
+
+    const allItems = ss_stripRowNum_(ss_sortShoppingItems_(ss_readAllShoppingRows_(ctx.sheet)));
+    return {
+      ok: true,
+      status: 'ok',
+      version: APP_VERSION,
+      deletedCount: toDelete.length,
+      items: allItems
+    };
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
+}
+
+function ss_completeMatchingByTitles_(ingredientIds, names) {
+  const idSet = {};
+  (ingredientIds || []).forEach(function (id) { if (id) idSet[id] = true; });
+  const nameNormSet = {};
+  (names || []).forEach(function (n) {
+    const k = ss_normShoppingKey_(n);
+    if (k) nameNormSet[k] = true;
+  });
+  if (Object.keys(idSet).length === 0 && Object.keys(nameNormSet).length === 0) return [];
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return [];
+  try {
+    const ctx = ss_getShoppingSheet_();
+    const rows = ss_readAllShoppingRows_(ctx.sheet);
+    const masters = getMasterItems_();
+    const nowIso = nowIso_();
+    const completedTitles = [];
+
+    for (let i = 0; i < rows.length; i++) {
+      const it = rows[i];
+      if (it.isCompleted) continue;
+      const key = ss_normShoppingKey_(it.title);
+      const matched = matchIngredientByText_(it.title, masters);
+      const hitById = matched && idSet[matched.id];
+      const hitByName = key && nameNormSet[key];
+      if (hitById || hitByName) {
+        it.isCompleted = true;
+        it.status = 'done';
+        it.updatedAt = nowIso;
+        it.completedAt = nowIso;
+        ctx.sheet.getRange(it.rowNum, 1, 1, SS_SHOP_HEADERS.length).setValues([ss_itemToRow_(it)]);
+        completedTitles.push(it.title);
+      }
+    }
+    return completedTitles;
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
+}
+

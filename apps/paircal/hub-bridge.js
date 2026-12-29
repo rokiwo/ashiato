@@ -361,7 +361,9 @@
     addSep();
     if (photoBtn) addItem('📷 シフト表を画像保存', '', () => photoBtn.click());
     if (taskBtn) addItem('✅ タスク専用カレンダー', '', () => taskBtn.click());
-    if (shopBtn) addItem('🛒 ペアカレ買い物リスト', '', () => shopBtn.click());
+    addItem('🛒 買い物リスト（ふたり共有）', '', () => {
+      window.parent.postMessage({ type: 'life-hub:open-home', homeSub: 'shopping' }, '*');
+    });
     addSep();
     if (syncBtn) addItem('🔄 今すぐ同期', '', () => syncBtn.click());
     if (themeBtn) addItem('🎨 カレンダー着せ替え', '', () => themeBtn.click());
@@ -504,9 +506,7 @@
         shopQuickBtn.title = '買い物リストを開く';
         shopQuickBtn.innerHTML = '<span>🛒</span><span>買い物</span>';
         shopQuickBtn.addEventListener('click', () => {
-          const shopDock = findDockButtons()[3];
-          if (shopDock) shopDock.click();
-          else window.parent.postMessage({ type: 'life-hub:open-home', homeSub: 'shopping' }, '*');
+          window.parent.postMessage({ type: 'life-hub:open-home', homeSub: 'shopping' }, '*');
         });
 
         quickStrip.appendChild(shiftBtn);
@@ -572,8 +572,7 @@
     } else if (action === 'reload-store' || action === 'sync-now') {
       // App.tsx 側の高速リスナーが直接処理するため何もしない
     } else if (action === 'open-shopping') {
-      const btn = dockBtns[3];
-      if (btn) btn.click();
+      window.parent.postMessage({ type: 'life-hub:open-home', homeSub: 'shopping' }, '*');
     } else if (action === 'open-settings') {
       const btn = findBtnByTitleIncludes('設定・クラウド同期・iCal連携');
       if (btn) btn.click();
