@@ -324,10 +324,12 @@
       if (v !== null) paircalMetaLs[k] = v;
     });
     const splashMedia = includePhotos ? await loadEffectiveSplashMedia(who) : null;
+    const goshuinRaw = await readAllGoshuinTablesReadOnly().catch(() => null);
+    const goshuinData = goshuinRaw ? buildLightGoshuinPayload(goshuinRaw).payload : null;
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.22',
+      version: 'v8.4.23',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -335,6 +337,7 @@
       kakeiboSettings: kSettings || {},
       paircalStore: pStore || null,
       paircalMetaLs,
+      goshuinData,
       splashMedia
     };
   }
@@ -349,7 +352,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.22',
+      version: 'v8.4.23',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -640,74 +643,14 @@
     try {
       const tables = await readAllGoshuinTablesReadOnly();
       if (!tables) return { ok: false, skipped: true, reason: 'no_db' };
-      const visits = Array.isArray(tables.visits) ? tables.visits : [];
-      const books = Array.isArray(tables.books) ? tables.books : [];
-      const favorites = Array.isArray(tables.favorites) ? tables.favorites : [];
-      const aiRoutes = Array.isArray(tables.aiRoutes) ? tables.aiRoutes : [];
-      if (visits.length === 0 && books.length === 0 && favorites.length === 0) {
+      const { payload: lightPayload, photoQueue } = buildLightGoshuinPayload(tables);
+      if (lightPayload.visits.length === 0 && lightPayload.books.length === 0 && lightPayload.favorites.length === 0) {
         return { ok: true, skipped: true, reason: 'empty' };
       }
 
-      // 1. 写真抜きの軽量JSONを 02_御朱印バックアップ へ保存
-      const photoQueue = [];
-      const usedNames = new Map();
-      const makeUniqueName = (base) => {
-        const cnt = (usedNames.get(base) || 0) + 1;
-        usedNames.set(base, cnt);
-        return cnt === 1 ? `${base}.jpg` : `${base}_${cnt}.jpg`;
-      };
-
-      const lightVisits = visits.map((v) => {
-        const copy = Object.assign({}, v);
-        if (v && typeof v.photoDataUrl === 'string' && v.photoDataUrl.startsWith('data:')) {
-          const datePart = extractGoshuinDatePrefix(v.visitedDate, v.visitedAt || v.updatedAt);
-          const spotPart = sanitizeGoshuinFilePart(v.name, v.spotId || '社寺');
-          const fileName = makeUniqueName(`${datePart}_${spotPart}`);
-          photoQueue.push({
-            key: `visit:${v.spotId || fileName}`,
-            fileName,
-            dataUrl: v.photoDataUrl
-          });
-          copy.photoDriveFileName = fileName;
-        }
-        delete copy.photoDataUrl;
-        return copy;
-      });
-
-      const lightBooks = books.map((b) => {
-        const copy = Object.assign({}, b);
-        const bookPart = sanitizeGoshuinFilePart(b && b.name, '御朱印帳');
-        if (b && typeof b.coverPhoto === 'string' && b.coverPhoto.startsWith('data:')) {
-          const coverName = makeUniqueName(`御朱印帳_表紙_${bookPart}`);
-          photoQueue.push({
-            key: `book_cover:${b.id || coverName}`,
-            fileName: coverName,
-            dataUrl: b.coverPhoto
-          });
-          copy.coverPhotoDriveFileName = coverName;
-        }
-        if (b && typeof b.backPhoto === 'string' && b.backPhoto.startsWith('data:')) {
-          const backName = makeUniqueName(`御朱印帳_裏表紙_${bookPart}`);
-          photoQueue.push({
-            key: `book_back:${b.id || backName}`,
-            fileName: backName,
-            dataUrl: b.backPhoto
-          });
-          copy.backPhotoDriveFileName = backName;
-        }
-        delete copy.coverPhoto;
-        delete copy.backPhoto;
-        return copy;
-      });
-
       await postPersonalDriveGas(gasUrl, {
         action: 'saveGoshuinBackup',
-        payload: {
-          visits: lightVisits,
-          books: lightBooks,
-          favorites,
-          aiRoutes
-        }
+        payload: lightPayload
       }, 30000);
 
       // 2. 未保存・更新された写真だけ差分アップロード（1回あたり最大15枚で負荷軽減）
@@ -736,9 +679,221 @@
         localStorage.setItem(GOSHUIN_PHOTO_HASH_KEY, JSON.stringify(savedHashes));
       } catch (ignore) {}
 
-      return { ok: true, visitCount: lightVisits.length, uploadedPhotos: uploaded };
+      return { ok: true, visitCount: lightPayload.visits.length, uploadedPhotos: uploaded };
     } finally {
       goshuinDriveSyncInFlight = false;
+    }
+  }
+
+  function buildLightGoshuinPayload(tables) {
+    const visits = Array.isArray(tables && tables.visits) ? tables.visits : [];
+    const books = Array.isArray(tables && tables.books) ? tables.books : [];
+    const favorites = Array.isArray(tables && tables.favorites) ? tables.favorites : [];
+    const aiRoutes = Array.isArray(tables && tables.aiRoutes) ? tables.aiRoutes : [];
+
+    const photoQueue = [];
+    const usedNames = new Map();
+    const makeUniqueName = (base) => {
+      const cnt = (usedNames.get(base) || 0) + 1;
+      usedNames.set(base, cnt);
+      return cnt === 1 ? `${base}.jpg` : `${base}_${cnt}.jpg`;
+    };
+
+    const lightVisits = visits.map((v) => {
+      const copy = Object.assign({}, v);
+      if (v && typeof v.photoDataUrl === 'string' && v.photoDataUrl.startsWith('data:')) {
+        const datePart = extractGoshuinDatePrefix(v.visitedDate, v.visitedAt || v.updatedAt);
+        const spotPart = sanitizeGoshuinFilePart(v.name, v.spotId || '社寺');
+        const fileName = makeUniqueName(`${datePart}_${spotPart}`);
+        photoQueue.push({
+          key: `visit:${v.spotId || fileName}`,
+          fileName,
+          dataUrl: v.photoDataUrl
+        });
+        copy.photoDriveFileName = fileName;
+      }
+      delete copy.photoDataUrl;
+      return copy;
+    });
+
+    const lightBooks = books.map((b) => {
+      const copy = Object.assign({}, b);
+      const bookPart = sanitizeGoshuinFilePart(b && b.name, '御朱印帳');
+      if (b && typeof b.coverPhoto === 'string' && b.coverPhoto.startsWith('data:')) {
+        const coverName = makeUniqueName(`御朱印帳_表紙_${bookPart}`);
+        photoQueue.push({
+          key: `book_cover:${b.id || coverName}`,
+          fileName: coverName,
+          dataUrl: b.coverPhoto
+        });
+        copy.coverPhotoDriveFileName = coverName;
+      }
+      if (b && typeof b.backPhoto === 'string' && b.backPhoto.startsWith('data:')) {
+        const backName = makeUniqueName(`御朱印帳_裏表紙_${bookPart}`);
+        photoQueue.push({
+          key: `book_back:${b.id || backName}`,
+          fileName: backName,
+          dataUrl: b.backPhoto
+        });
+        copy.backPhotoDriveFileName = backName;
+      }
+      delete copy.coverPhoto;
+      delete copy.backPhoto;
+      return copy;
+    });
+
+    return {
+      payload: {
+        visits: lightVisits,
+        books: lightBooks,
+        favorites,
+        aiRoutes
+      },
+      photoQueue
+    };
+  }
+
+  function openGoshuinDbForWrite() {
+    return new Promise((resolve) => {
+      if (typeof indexedDB === 'undefined') { resolve(null); return; }
+      try {
+        // Dexie v4 スキーマと完全互換でオープン（新端末でも安全に作成）
+        const req = indexedDB.open('GoshuinAlbumDatabase', 40);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('visits')) {
+            const os = db.createObjectStore('visits', { keyPath: 'spotId' });
+            ['name', 'type', 'visited', 'visitedAt', 'hasPhoto', 'updatedAt'].forEach((idx) => os.createIndex(idx, idx, { unique: false }));
+          }
+          if (!db.objectStoreNames.contains('aiRoutes')) {
+            const os = db.createObjectStore('aiRoutes', { keyPath: 'id', autoIncrement: true });
+            ['createdAt', 'areaName'].forEach((idx) => os.createIndex(idx, idx, { unique: false }));
+          }
+          if (!db.objectStoreNames.contains('books')) {
+            const os = db.createObjectStore('books', { keyPath: 'id' });
+            ['name', 'createdAt', 'updatedAt'].forEach((idx) => os.createIndex(idx, idx, { unique: false }));
+          }
+          if (!db.objectStoreNames.contains('favorites')) {
+            const os = db.createObjectStore('favorites', { keyPath: 'spotId' });
+            ['name', 'type', 'prefecture', 'createdAt', 'updatedAt'].forEach((idx) => os.createIndex(idx, idx, { unique: false }));
+          }
+        };
+        req.onerror = () => resolve(null);
+        req.onsuccess = () => resolve(req.result);
+      } catch (ignore) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function restoreGoshuinBackupFromData(goshuinPayload, gasUrlForPhotos) {
+    if (!goshuinPayload || typeof goshuinPayload !== 'object') return { visitCount: 0, photoCount: 0 };
+    const visits = Array.isArray(goshuinPayload.visits) ? goshuinPayload.visits : [];
+    const books = Array.isArray(goshuinPayload.books) ? goshuinPayload.books : [];
+    const favorites = Array.isArray(goshuinPayload.favorites) ? goshuinPayload.favorites : [];
+    const aiRoutes = Array.isArray(goshuinPayload.aiRoutes) ? goshuinPayload.aiRoutes : [];
+    if (visits.length === 0 && books.length === 0 && favorites.length === 0 && aiRoutes.length === 0) {
+      return { visitCount: 0, photoCount: 0 };
+    }
+
+    const db = await openGoshuinDbForWrite();
+    if (!db) return { visitCount: 0, photoCount: 0 };
+
+    let photoCount = 0;
+    try {
+      const existingTables = await readAllGoshuinTablesReadOnly().catch(() => null);
+      const exVisitPhoto = new Map();
+      const exBookCover = new Map();
+      const exBookBack = new Map();
+      if (existingTables) {
+        (existingTables.visits || []).forEach((v) => { if (v && v.spotId && v.photoDataUrl) exVisitPhoto.set(v.spotId, v.photoDataUrl); });
+        (existingTables.books || []).forEach((b) => {
+          if (b && b.id && b.coverPhoto) exBookCover.set(b.id, b.coverPhoto);
+          if (b && b.id && b.backPhoto) exBookBack.set(b.id, b.backPhoto);
+        });
+      }
+
+      const hydratedVisits = [];
+      for (const v of visits) {
+        if (!v || !v.spotId) continue;
+        const copy = Object.assign({}, v);
+        if (!copy.photoDataUrl && exVisitPhoto.has(copy.spotId)) {
+          copy.photoDataUrl = exVisitPhoto.get(copy.spotId);
+        }
+        if (!copy.photoDataUrl && copy.photoDriveFileName && gasUrlForPhotos) {
+          try {
+            const pRes = await postPersonalDriveGas(gasUrlForPhotos, { action: 'loadGoshuinPhoto', fileName: copy.photoDriveFileName }, 20000);
+            if (pRes && pRes.found && pRes.dataUrl) {
+              copy.photoDataUrl = pRes.dataUrl;
+              photoCount++;
+            }
+          } catch (ignore) {}
+        }
+        copy.hasPhoto = Boolean(copy.photoDataUrl);
+        hydratedVisits.push(copy);
+      }
+
+      const hydratedBooks = [];
+      for (const b of books) {
+        if (!b || !b.id) continue;
+        const copy = Object.assign({}, b);
+        if (!copy.coverPhoto && exBookCover.has(copy.id)) copy.coverPhoto = exBookCover.get(copy.id);
+        if (!copy.backPhoto && exBookBack.has(copy.id)) copy.backPhoto = exBookBack.get(copy.id);
+        if (!copy.coverPhoto && copy.coverPhotoDriveFileName && gasUrlForPhotos) {
+          try {
+            const cRes = await postPersonalDriveGas(gasUrlForPhotos, { action: 'loadGoshuinPhoto', fileName: copy.coverPhotoDriveFileName }, 20000);
+            if (cRes && cRes.found && cRes.dataUrl) {
+              copy.coverPhoto = cRes.dataUrl;
+              photoCount++;
+            }
+          } catch (ignore) {}
+        }
+        if (!copy.backPhoto && copy.backPhotoDriveFileName && gasUrlForPhotos) {
+          try {
+            const bRes = await postPersonalDriveGas(gasUrlForPhotos, { action: 'loadGoshuinPhoto', fileName: copy.backPhotoDriveFileName }, 20000);
+            if (bRes && bRes.found && bRes.dataUrl) {
+              copy.backPhoto = bRes.dataUrl;
+              photoCount++;
+            }
+          } catch (ignore) {}
+        }
+        hydratedBooks.push(copy);
+      }
+
+      await new Promise((resolve) => {
+        try {
+          const stores = ['visits', 'books', 'favorites', 'aiRoutes'].filter((s) => db.objectStoreNames.contains(s));
+          const tx = db.transaction(stores, 'readwrite');
+          if (stores.includes('visits')) {
+            const os = tx.objectStore('visits');
+            hydratedVisits.forEach((v) => os.put(v));
+          }
+          if (stores.includes('books')) {
+            const os = tx.objectStore('books');
+            hydratedBooks.forEach((b) => os.put(b));
+          }
+          if (stores.includes('favorites')) {
+            const os = tx.objectStore('favorites');
+            favorites.forEach((f) => { if (f && f.spotId) os.put(f); });
+          }
+          if (stores.includes('aiRoutes') && aiRoutes.length > 0) {
+            const os = tx.objectStore('aiRoutes');
+            aiRoutes.forEach((r) => { if (r && typeof r === 'object') os.put(r); });
+          }
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        } catch (ignore) {
+          resolve(false);
+        }
+      });
+
+      const gFrame = document.getElementById('hubGoshuinFrame');
+      if (gFrame && gFrame.getAttribute('src')) {
+        try { gFrame.contentWindow.location.reload(); } catch (ignore) {}
+      }
+      return { visitCount: hydratedVisits.length, photoCount };
+    } finally {
+      try { db.close(); } catch (ignore) {}
     }
   }
 
@@ -810,6 +965,17 @@
         await saveSplashMedia(activeWho, parsed.splashMedia.photos || [], parsed.splashMedia.message || DEFAULT_SPLASH_MSG);
         restoredParts.push('起動時写真');
       }
+      if (parsed.goshuinData && typeof parsed.goshuinData === 'object') {
+        const gRes = await restoreGoshuinBackupFromData(parsed.goshuinData, '');
+        if (gRes.visitCount > 0) {
+          restoredParts.push(`御朱印(${gRes.visitCount}件)`);
+        }
+      }
+    } else if (parsed.app === 'goshuin-app' || (Array.isArray(parsed.visits) && !parsed.accounts)) {
+      const gRes = await restoreGoshuinBackupFromData(parsed, '');
+      if (gRes.visitCount > 0) {
+        restoredParts.push(`御朱印(${gRes.visitCount}件)`);
+      }
     } else if (Array.isArray(parsed.accounts) || (parsed.store && Array.isArray(parsed.store.accounts))) {
       const kStoreObj = Array.isArray(parsed.accounts) ? parsed : parsed.store;
       await writeKakeiStoreSafely(activeWho, kStoreObj);
@@ -836,6 +1002,8 @@
       const localTxCount = (localK && Array.isArray(localK.transactions)) ? localK.transactions.length : 0;
       const localP = await loadPaircalStore(false).catch(() => null);
       const localEventCount = (localP && localP.events && typeof localP.events === 'object') ? Object.keys(localP.events).length : 0;
+      const localG = await readAllGoshuinTablesReadOnly().catch(() => null);
+      const localGCount = (localG && Array.isArray(localG.visits)) ? localG.visits.length : 0;
       const folderTarget = normalizeFolderTargetForOwner(cfg.folderTarget, who);
 
       let recoveredAny = false;
@@ -880,6 +1048,18 @@
               recoveredAny = true;
               recoveredLabels.push(...parts);
             }
+          }
+        }
+      }
+
+      // ③ 御朱印データが空なら 02_御朱印バックアップ（データ＋写真）から自動復元（機種変更対応）
+      if (localGCount === 0) {
+        const gRes = await postPersonalDriveGas(cfg.gasUrl, { action: 'loadGoshuinBackup' }, 25000).catch(() => null);
+        if (gRes && gRes.found && gRes.payload) {
+          const restoredG = await restoreGoshuinBackupFromData(gRes.payload, cfg.gasUrl);
+          if (restoredG.visitCount > 0) {
+            recoveredAny = true;
+            recoveredLabels.push(`御朱印(${restoredG.visitCount}件・写真${restoredG.photoCount}枚)`);
           }
         }
       }
@@ -5686,6 +5866,16 @@
             return;
           }
           const restoredParts = await applyFullAppBackupPayload(res.payload, who);
+          // 同じ「復元」ボタンで御朱印データ＋写真（02_御朱印バックアップ）もまとめて復元！
+          try {
+            const gRes = await postPersonalDriveGas(pCfg.gasUrl, { action: 'loadGoshuinBackup' }, 25000).catch(() => null);
+            if (gRes && gRes.found && gRes.payload) {
+              const gRestored = await restoreGoshuinBackupFromData(gRes.payload, pCfg.gasUrl);
+              if (gRestored.visitCount > 0) {
+                restoredParts.push(`御朱印(${gRestored.visitCount}件・写真${gRestored.photoCount}枚)`);
+              }
+            }
+          } catch (ignore) {}
           if (restoredParts.length > 0) {
             modal.hidden = true;
             paircalStoreCacheAt = 0;
@@ -5787,22 +5977,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.22',
+        url: './gas/ashiato_main_gas.gs?v=8.4.23',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.22',
+        url: './gas/paircal_sync_gas.gs?v=8.4.23',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.22',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.23',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.22',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.23',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }

@@ -5512,7 +5512,9 @@ function handlePostAction_(body) {
     action === 'scheduleOneShotBackupTest' ||
     action === 'preUpdateBackup' ||
     action === 'saveGoshuinBackup' ||
-    action === 'uploadGoshuinPhoto'
+    action === 'uploadGoshuinPhoto' ||
+    action === 'loadGoshuinBackup' ||
+    action === 'loadGoshuinPhoto'
   ) {
     return pb_handlePersonalDriveAction_(action, body);
   }
@@ -5721,6 +5723,43 @@ function pb_uploadGoshuinPhoto_(rawFileName, dataUrl) {
   }
   const createdNew = photoFolder.createFile(blob);
   return { ok: true, updated: false, fileId: createdNew.getId(), fileName: fileName, fileUrl: createdNew.getUrl() };
+}
+
+function pb_loadGoshuinBackup_() {
+  const folder = pb_resolveBackupFolder_('02_御朱印バックアップ', PB_DEFAULT_FOLDER_GOSHUIN);
+  const latest = pb_readJsonFileSafe_(folder, PB_GOSHUIN_LATEST_FILENAME);
+  if (!latest || typeof latest !== 'object') {
+    return { ok: true, found: false, folderName: folder.getName(), folderUrl: folder.getUrl(), payload: null };
+  }
+  return {
+    ok: true,
+    found: true,
+    folderName: folder.getName(),
+    folderUrl: folder.getUrl(),
+    payload: latest
+  };
+}
+
+function pb_loadGoshuinPhoto_(rawFileName) {
+  const fileName = pb_sanitizeDriveFileName_(rawFileName, '');
+  if (!fileName) {
+    return { ok: true, found: false, dataUrl: '' };
+  }
+  const photoFolder = pb_resolveBackupFolder_('御朱印写真', PB_DEFAULT_FOLDER_GOSHUIN_PHOTOS);
+  const it = photoFolder.getFilesByName(fileName);
+  if (!it.hasNext()) {
+    return { ok: true, found: false, fileName: fileName, dataUrl: '' };
+  }
+  const file = it.next();
+  const blob = file.getBlob();
+  const mime = blob.getContentType() || 'image/jpeg';
+  const b64 = Utilities.base64Encode(blob.getBytes());
+  return {
+    ok: true,
+    found: true,
+    fileName: fileName,
+    dataUrl: 'data:' + mime + ';base64,' + b64
+  };
 }
 
 function pb_defaultFolderIdForOwner_(owner) {
@@ -6641,6 +6680,16 @@ function pb_handlePersonalDriveAction_(action, body) {
     } finally {
       try { lockGP.releaseLock(); } catch (ignore) {}
     }
+  }
+
+  if (action === 'loadGoshuinBackup') {
+    const resLG = pb_loadGoshuinBackup_();
+    return Object.assign({ status: 'ok', version: APP_VERSION }, resLG);
+  }
+
+  if (action === 'loadGoshuinPhoto') {
+    const resLGP = pb_loadGoshuinPhoto_(body && body.fileName ? body.fileName : '');
+    return Object.assign({ status: 'ok', version: APP_VERSION }, resLGP);
   }
 
   if (action === 'scheduleOneShotBackupTest') {
