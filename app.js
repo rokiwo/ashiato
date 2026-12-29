@@ -329,7 +329,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.26',
+      version: 'v8.4.27',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -352,7 +352,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.26',
+      version: 'v8.4.27',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -637,7 +637,7 @@
     });
   }
 
-  async function syncGoshuinBackupToDrive(gasUrl) {
+  async function syncGoshuinBackupToDrive(gasUrl, opts = {}) {
     if (goshuinDriveSyncInFlight) return { ok: false, skipped: true, reason: 'in_flight' };
     goshuinDriveSyncInFlight = true;
     try {
@@ -653,33 +653,42 @@
         payload: lightPayload
       }, 30000);
 
-      // 2. 未保存・更新された写真だけ差分アップロード（1回あたり最大15枚で負荷軽減）
+      // 2. 未保存・更新された写真を全件差分アップロード（1枚ごとにハッシュ保存し中断しても次回続きから再開）
       let savedHashes = {};
       try {
         savedHashes = JSON.parse(localStorage.getItem(GOSHUIN_PHOTO_HASH_KEY) || '{}') || {};
       } catch (ignore) {
         savedHashes = {};
       }
+      const pendingItems = photoQueue
+        .map((item) => ({ item, hash: computeGoshuinPhotoHash(item.dataUrl) }))
+        .filter((x) => x.hash && savedHashes[x.item.key] !== x.hash);
+
       let uploaded = 0;
-      for (const item of photoQueue) {
-        if (uploaded >= 15) break;
-        const hash = computeGoshuinPhotoHash(item.dataUrl);
-        if (!hash || savedHashes[item.key] === hash) continue;
+      const totalPending = pendingItems.length;
+      for (const { item, hash } of pendingItems) {
         try {
           await postPersonalDriveGas(gasUrl, {
             action: 'uploadGoshuinPhoto',
             fileName: item.fileName,
             dataUrl: item.dataUrl
-          }, 30000);
+          }, 35000);
           savedHashes[item.key] = hash;
           uploaded++;
+          try {
+            localStorage.setItem(GOSHUIN_PHOTO_HASH_KEY, JSON.stringify(savedHashes));
+          } catch (ignore) {}
+          if (opts.showProgress && totalPending >= 3 && (uploaded === 1 || uploaded % 5 === 0 || uploaded === totalPending)) {
+            showToast(`⛩️ 御朱印写真をドライブへ保存中 (${uploaded}/${totalPending})`);
+          }
         } catch (ignore) {}
       }
-      try {
-        localStorage.setItem(GOSHUIN_PHOTO_HASH_KEY, JSON.stringify(savedHashes));
-      } catch (ignore) {}
 
-      return { ok: true, visitCount: lightPayload.visits.length, uploadedPhotos: uploaded };
+      if (opts.showProgress && uploaded > 0) {
+        showToast(`⛩️ 御朱印写真 ${uploaded}枚をドライブへバックアップ完了！`);
+      }
+
+      return { ok: true, visitCount: lightPayload.visits.length, uploadedPhotos: uploaded, totalPhotos: photoQueue.length };
     } finally {
       goshuinDriveSyncInFlight = false;
     }
@@ -6027,22 +6036,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.26',
+        url: './gas/ashiato_main_gas.gs?v=8.4.27',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.26',
+        url: './gas/paircal_sync_gas.gs?v=8.4.27',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.26',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.27',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.26',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.27',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }
