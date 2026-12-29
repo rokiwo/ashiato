@@ -1435,6 +1435,78 @@ body {
   background: var(--hub-accent-soft);
 }
 
+/* ⛩️ 御朱印めぐり 全画面オーバーレイ */
+.hub-goshuin-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  background: #141418;
+}
+
+.hub-goshuin-overlay[hidden] {
+  display: none !important;
+}
+
+.hub-goshuin-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 6px;
+  background: #141418;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  color: #F8FAFC;
+  flex-shrink: 0;
+}
+
+.hub-goshuin-back {
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #FFFFFF;
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hub-goshuin-back:active {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.hub-goshuin-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #E2E8F0;
+  white-space: nowrap;
+}
+
+.hub-goshuin-ext {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: #E2E8F0;
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.hub-goshuin-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  border: 0;
+  background: #141418;
+}
+
 /* =========================================================
  * 統合設定・説明書モーダル ＆ アコーディオン ＆ 起動写真エディタ
  * ========================================================= */
