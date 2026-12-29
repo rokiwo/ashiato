@@ -327,7 +327,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.21',
+      version: 'v8.4.22',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -349,7 +349,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.21',
+      version: 'v8.4.22',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -515,6 +515,8 @@
         lastError: ''
       });
       renderPersonalDriveStatusUi(who);
+      // 既存のUIやバックアップ速度を崩さず、裏側で御朱印データ＋未保存写真も 02_御朱印バックアップ へ同期
+      syncGoshuinBackupToDrive(cfg.gasUrl).catch(() => {});
       return { ok: true, data };
     } catch (err) {
       const msg = (err && err.name === 'AbortError') ? 'タイムアウトしました（45秒）' : (err && err.message ? err.message : String(err));
@@ -529,6 +531,214 @@
           void runPersonalDriveBackupNow(getActiveOwnerKey(), { silent: true });
         }, 1200);
       }
+    }
+  }
+
+  // =========================================================
+  // 御朱印めぐり 自動Driveバックアップ（GoshuinAlbumDatabase 読取専用＋写真差分保存）
+  // =========================================================
+  let goshuinDriveSyncInFlight = false;
+  const GOSHUIN_PHOTO_HASH_KEY = 'ashiato_goshuin_photo_hashes_v1';
+
+  function computeGoshuinPhotoHash(dataUrl) {
+    const s = String(dataUrl || '');
+    if (!s) return '';
+    return `${s.length}:${s.slice(0, 48)}:${s.slice(-48)}`;
+  }
+
+  function sanitizeGoshuinFilePart(raw, fallback) {
+    const cleaned = String(raw || '')
+      .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 48);
+    return cleaned || String(fallback || '未設定');
+  }
+
+  function extractGoshuinDatePrefix(rawDate, fallbackIso) {
+    const s = String(rawDate || '').trim();
+    const mIso = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (mIso) return `${mIso[1]}-${mIso[2].padStart(2, '0')}-${mIso[3].padStart(2, '0')}`;
+    const mJp = s.match(/(\d{4})年(\d{1,2})月(\d{1,2})日/);
+    if (mJp) return `${mJp[1]}-${mJp[2].padStart(2, '0')}-${mJp[3].padStart(2, '0')}`;
+    const d = fallbackIso ? new Date(fallbackIso) : new Date();
+    if (Number.isNaN(d.getTime())) return todayYmd();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function readAllGoshuinTablesReadOnly() {
+    return new Promise((resolve) => {
+      if (typeof indexedDB === 'undefined') { resolve(null); return; }
+      const openDb = () => {
+        try {
+          let abortedNew = false;
+          const req = indexedDB.open('GoshuinAlbumDatabase');
+          req.onupgradeneeded = (ev) => {
+            if (ev.oldVersion === 0) {
+              abortedNew = true;
+              try { req.transaction.abort(); } catch (ignore) {}
+            }
+          };
+          req.onerror = () => resolve(null);
+          req.onsuccess = () => {
+            const db = req.result;
+            if (abortedNew) { try { db.close(); } catch (ignore) {} resolve(null); return; }
+            const storeNames = ['visits', 'books', 'favorites', 'aiRoutes'];
+            const existingStores = storeNames.filter((n) => db.objectStoreNames.contains(n));
+            if (existingStores.length === 0) {
+              try { db.close(); } catch (ignore) {}
+              resolve(null);
+              return;
+            }
+            const out = { visits: [], books: [], favorites: [], aiRoutes: [] };
+            let remaining = existingStores.length;
+            try {
+              const tx = db.transaction(existingStores, 'readonly');
+              existingStores.forEach((name) => {
+                const getAll = tx.objectStore(name).getAll();
+                getAll.onsuccess = () => {
+                  out[name] = Array.isArray(getAll.result) ? getAll.result : [];
+                  remaining--;
+                  if (remaining === 0) {
+                    try { db.close(); } catch (ignore) {}
+                    resolve(out);
+                  }
+                };
+                getAll.onerror = () => {
+                  remaining--;
+                  if (remaining === 0) {
+                    try { db.close(); } catch (ignore) {}
+                    resolve(out);
+                  }
+                };
+              });
+            } catch (ignore) {
+              try { db.close(); } catch (ignore2) {}
+              resolve(null);
+            }
+          };
+        } catch (ignore) {
+          resolve(null);
+        }
+      };
+
+      if (typeof indexedDB.databases === 'function') {
+        indexedDB.databases().then((list) => {
+          const exists = Array.isArray(list) && list.some((d) => d && d.name === 'GoshuinAlbumDatabase');
+          if (!exists) { resolve(null); return; }
+          openDb();
+        }).catch(() => openDb());
+      } else {
+        openDb();
+      }
+    });
+  }
+
+  async function syncGoshuinBackupToDrive(gasUrl) {
+    if (goshuinDriveSyncInFlight) return { ok: false, skipped: true, reason: 'in_flight' };
+    goshuinDriveSyncInFlight = true;
+    try {
+      const tables = await readAllGoshuinTablesReadOnly();
+      if (!tables) return { ok: false, skipped: true, reason: 'no_db' };
+      const visits = Array.isArray(tables.visits) ? tables.visits : [];
+      const books = Array.isArray(tables.books) ? tables.books : [];
+      const favorites = Array.isArray(tables.favorites) ? tables.favorites : [];
+      const aiRoutes = Array.isArray(tables.aiRoutes) ? tables.aiRoutes : [];
+      if (visits.length === 0 && books.length === 0 && favorites.length === 0) {
+        return { ok: true, skipped: true, reason: 'empty' };
+      }
+
+      // 1. 写真抜きの軽量JSONを 02_御朱印バックアップ へ保存
+      const photoQueue = [];
+      const usedNames = new Map();
+      const makeUniqueName = (base) => {
+        const cnt = (usedNames.get(base) || 0) + 1;
+        usedNames.set(base, cnt);
+        return cnt === 1 ? `${base}.jpg` : `${base}_${cnt}.jpg`;
+      };
+
+      const lightVisits = visits.map((v) => {
+        const copy = Object.assign({}, v);
+        if (v && typeof v.photoDataUrl === 'string' && v.photoDataUrl.startsWith('data:')) {
+          const datePart = extractGoshuinDatePrefix(v.visitedDate, v.visitedAt || v.updatedAt);
+          const spotPart = sanitizeGoshuinFilePart(v.name, v.spotId || '社寺');
+          const fileName = makeUniqueName(`${datePart}_${spotPart}`);
+          photoQueue.push({
+            key: `visit:${v.spotId || fileName}`,
+            fileName,
+            dataUrl: v.photoDataUrl
+          });
+          copy.photoDriveFileName = fileName;
+        }
+        delete copy.photoDataUrl;
+        return copy;
+      });
+
+      const lightBooks = books.map((b) => {
+        const copy = Object.assign({}, b);
+        const bookPart = sanitizeGoshuinFilePart(b && b.name, '御朱印帳');
+        if (b && typeof b.coverPhoto === 'string' && b.coverPhoto.startsWith('data:')) {
+          const coverName = makeUniqueName(`御朱印帳_表紙_${bookPart}`);
+          photoQueue.push({
+            key: `book_cover:${b.id || coverName}`,
+            fileName: coverName,
+            dataUrl: b.coverPhoto
+          });
+          copy.coverPhotoDriveFileName = coverName;
+        }
+        if (b && typeof b.backPhoto === 'string' && b.backPhoto.startsWith('data:')) {
+          const backName = makeUniqueName(`御朱印帳_裏表紙_${bookPart}`);
+          photoQueue.push({
+            key: `book_back:${b.id || backName}`,
+            fileName: backName,
+            dataUrl: b.backPhoto
+          });
+          copy.backPhotoDriveFileName = backName;
+        }
+        delete copy.coverPhoto;
+        delete copy.backPhoto;
+        return copy;
+      });
+
+      await postPersonalDriveGas(gasUrl, {
+        action: 'saveGoshuinBackup',
+        payload: {
+          visits: lightVisits,
+          books: lightBooks,
+          favorites,
+          aiRoutes
+        }
+      }, 30000);
+
+      // 2. 未保存・更新された写真だけ差分アップロード（1回あたり最大15枚で負荷軽減）
+      let savedHashes = {};
+      try {
+        savedHashes = JSON.parse(localStorage.getItem(GOSHUIN_PHOTO_HASH_KEY) || '{}') || {};
+      } catch (ignore) {
+        savedHashes = {};
+      }
+      let uploaded = 0;
+      for (const item of photoQueue) {
+        if (uploaded >= 15) break;
+        const hash = computeGoshuinPhotoHash(item.dataUrl);
+        if (!hash || savedHashes[item.key] === hash) continue;
+        try {
+          await postPersonalDriveGas(gasUrl, {
+            action: 'uploadGoshuinPhoto',
+            fileName: item.fileName,
+            dataUrl: item.dataUrl
+          }, 30000);
+          savedHashes[item.key] = hash;
+          uploaded++;
+        } catch (ignore) {}
+      }
+      try {
+        localStorage.setItem(GOSHUIN_PHOTO_HASH_KEY, JSON.stringify(savedHashes));
+      } catch (ignore) {}
+
+      return { ok: true, visitCount: lightVisits.length, uploadedPhotos: uploaded };
+    } finally {
+      goshuinDriveSyncInFlight = false;
     }
   }
 
@@ -5423,6 +5633,7 @@
               payload: drivePayload
             }, 45000);
             driveSaved = true;
+            syncGoshuinBackupToDrive(pCfg.gasUrl).catch(() => {});
             if (res && res.combinedPayload) {
               finalDownloadObj = includePhotos && localPayload.splashMedia
                 ? Object.assign({}, res.combinedPayload, { splashMedia: localPayload.splashMedia })
@@ -5576,22 +5787,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.21',
+        url: './gas/ashiato_main_gas.gs?v=8.4.22',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.21',
+        url: './gas/paircal_sync_gas.gs?v=8.4.22',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.21',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.22',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.21',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.22',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }

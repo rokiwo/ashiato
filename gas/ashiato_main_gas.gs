@@ -5510,7 +5510,9 @@ function handlePostAction_(body) {
     action === 'loadFullAppBackupJson' ||
     action === 'setupMidnightBackupTrigger' ||
     action === 'scheduleOneShotBackupTest' ||
-    action === 'preUpdateBackup'
+    action === 'preUpdateBackup' ||
+    action === 'saveGoshuinBackup' ||
+    action === 'uploadGoshuinPhoto'
   ) {
     return pb_handlePersonalDriveAction_(action, body);
   }
@@ -5618,6 +5620,9 @@ function runPhase1SmokeTest() {
 const PB_DEFAULT_FOLDER_YUTO = '1l1kov-KzHVYi4r7evDNh0a69HmktgWx3';
 const PB_DEFAULT_FOLDER_SAYA = '1a-_MO0lcIpRZAF1TBmKK7N8PtR78xkfN';
 const PB_DEFAULT_FOLDER_FULL_APP = '1UlyQ_Oi1fjs6-FzZ4Tfwh9i0JtkJnETY';
+const PB_DEFAULT_FOLDER_GOSHUIN = '1DbBhxLOtYHRZ_gIjxCBKV3RNNunm0Ml3';
+const PB_DEFAULT_FOLDER_GOSHUIN_PHOTOS = '1Hs2BCFbktpLg7fMrAduxlIfKK4esOMDE';
+const PB_GOSHUIN_LATEST_FILENAME = 'goshuin_latest.json';
 const PB_MONTHLY_SHEETS_SUBFOLDER_NAME = '月別家計簿';
 const PB_LATEST_BACKUP_FILENAME = 'ashiato_personal_latest.json';
 const PB_GEMINI_REPORT_DOC_NAME = 'あしあと_家計相談レポート';
@@ -5627,6 +5632,96 @@ const PB_MAX_MONTHLY_SHEETS_PER_RUN = 6;
 const PB_PROP_MONTH_HASHES_KEY = 'ASHIATO_PB_MONTH_HASHES_V2';
 const PB_PROP_REPORT_HASH_KEY = 'ASHIATO_PB_REPORT_HASH_V2';
 const PB_PROP_GEMINI_DOC_ID_KEY = 'ASHIATO_PB_GEMINI_DOC_ID_V2';
+
+function pb_sanitizeDriveFileName_(raw, fallback) {
+  const cleaned = String(raw || '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return cleaned || String(fallback || 'goshuin');
+}
+
+function pb_saveGoshuinBackup_(payload, savedAtIso) {
+  const folder = pb_resolveBackupFolder_('02_御朱印バックアップ', PB_DEFAULT_FOLDER_GOSHUIN);
+  const now = savedAtIso ? new Date(savedAtIso) : new Date();
+  const iso = now.toISOString();
+  const jstDateStr = Utilities.formatDate(now, 'Asia/Tokyo', 'yyyy-MM-dd');
+  const visits = Array.isArray(payload && payload.visits) ? payload.visits : [];
+  const books = Array.isArray(payload && payload.books) ? payload.books : [];
+  const favorites = Array.isArray(payload && payload.favorites) ? payload.favorites : [];
+  const aiRoutes = Array.isArray(payload && payload.aiRoutes) ? payload.aiRoutes : [];
+
+  const safeObj = {
+    app: 'goshuin-app',
+    backupVersion: 1,
+    savedAt: iso,
+    snapshotDate: jstDateStr,
+    summary: {
+      visitCount: visits.length,
+      visitedCount: visits.filter(function (v) { return Boolean(v && v.visited); }).length,
+      bookCount: books.length,
+      favoriteCount: favorites.length,
+      aiRouteCount: aiRoutes.length
+    },
+    visits: visits,
+    books: books,
+    favorites: favorites,
+    aiRoutes: aiRoutes
+  };
+
+  // 安全ガード：既存の参拝記録があるのに0件データで上書きする事故を防止
+  const existing = pb_readJsonFileSafe_(folder, PB_GOSHUIN_LATEST_FILENAME);
+  const prevCount = (existing && Array.isArray(existing.visits)) ? existing.visits.length : 0;
+  if (prevCount > 0 && visits.length === 0 && books.length === 0 && favorites.length === 0) {
+    return { ok: true, skippedEmptyOverwrite: true, folderName: folder.getName(), folderUrl: folder.getUrl(), summary: existing.summary || {} };
+  }
+
+  const jsonStr = JSON.stringify(safeObj);
+  pb_upsertJsonFile_(folder, PB_GOSHUIN_LATEST_FILENAME, jsonStr);
+  const dailyName = 'goshuin_backup_' + jstDateStr + '.json';
+  pb_upsertJsonFile_(folder, dailyName, jsonStr);
+  pb_pruneOldDailyFiles_(folder, /^goshuin_backup_\d{4}-\d{2}-\d{2}\.json$/, PB_MAX_DAILY_SNAPSHOTS);
+
+  return {
+    ok: true,
+    savedAt: iso,
+    folderName: folder.getName(),
+    folderUrl: folder.getUrl(),
+    latestName: PB_GOSHUIN_LATEST_FILENAME,
+    dailyName: dailyName,
+    summary: safeObj.summary
+  };
+}
+
+function pb_uploadGoshuinPhoto_(rawFileName, dataUrl) {
+  const src = String(dataUrl || '').trim();
+  const match = src.match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) {
+    throw new Error('画像データ形式が不正です。');
+  }
+  const mimeType = match[1] || 'image/jpeg';
+  const ext = /png/i.test(mimeType) ? '.png' : (/webp/i.test(mimeType) ? '.webp' : '.jpg');
+  let fileName = pb_sanitizeDriveFileName_(rawFileName, 'goshuin_photo');
+  if (!/\.(jpg|jpeg|png|webp)$/i.test(fileName)) {
+    fileName += ext;
+  }
+
+  const photoFolder = pb_resolveBackupFolder_('御朱印写真', PB_DEFAULT_FOLDER_GOSHUIN_PHOTOS);
+  const bytes = Utilities.base64Decode(match[2]);
+  const blob = Utilities.newBlob(bytes, mimeType, fileName);
+
+  const existingIt = photoFolder.getFilesByName(fileName);
+  if (existingIt.hasNext()) {
+    const file = existingIt.next();
+    // 同名ファイルは上書き更新（ゴミ箱経由せず1枚だけ最新保持）
+    try { file.setTrashed(true); } catch (ignore) {}
+    const created = photoFolder.createFile(blob);
+    return { ok: true, updated: true, fileId: created.getId(), fileName: fileName, fileUrl: created.getUrl() };
+  }
+  const createdNew = photoFolder.createFile(blob);
+  return { ok: true, updated: false, fileId: createdNew.getId(), fileName: fileName, fileUrl: createdNew.getUrl() };
+}
 
 function pb_defaultFolderIdForOwner_(owner) {
   return String(owner || '').toLowerCase() === 'saya' ? PB_DEFAULT_FOLDER_SAYA : PB_DEFAULT_FOLDER_YUTO;
@@ -6494,6 +6589,22 @@ function runMidnightDailyBackupJob() {
       results.fullApp = { ok: false, error: String(fErr && fErr.message ? fErr.message : fErr) };
     }
 
+    // 02_御朱印バックアップへ最新JSONから日別スナップショットを作成
+    try {
+      const gFolder = pb_resolveBackupFolder_('02_御朱印バックアップ', PB_DEFAULT_FOLDER_GOSHUIN);
+      const gLatest = pb_readJsonFileSafe_(gFolder, PB_GOSHUIN_LATEST_FILENAME);
+      if (gLatest && Array.isArray(gLatest.visits)) {
+        const gDailyName = 'goshuin_backup_' + jstDateStr + '.json';
+        pb_upsertJsonFile_(gFolder, gDailyName, JSON.stringify(gLatest));
+        pb_pruneOldDailyFiles_(gFolder, /^goshuin_backup_\d{4}-\d{2}-\d{2}\.json$/, PB_MAX_DAILY_SNAPSHOTS);
+        results.goshuin = { ok: true, dailyName: gDailyName, summary: gLatest.summary || {} };
+      } else {
+        results.goshuin = { ok: true, skippedEmpty: true };
+      }
+    } catch (gErr) {
+      results.goshuin = { ok: false, error: String(gErr && gErr.message ? gErr.message : gErr) };
+    }
+
     Logger.log('runMidnightDailyBackupJob 完了 (' + jstDateStr + '): ' + JSON.stringify(results));
     return { ok: true, date: jstDateStr, results: results };
   } finally {
@@ -6504,6 +6615,32 @@ function runMidnightDailyBackupJob() {
 function pb_handlePersonalDriveAction_(action, body) {
   if (action === 'setupMidnightBackupTrigger') {
     return setupMidnightDailyBackupTrigger();
+  }
+
+  if (action === 'saveGoshuinBackup') {
+    const lockG = LockService.getScriptLock();
+    if (!lockG.tryLock(15000)) {
+      return { ok: false, status: 'error', error: '別のバックアップ処理が実行中です。数秒後にお試しください。' };
+    }
+    try {
+      const resG = pb_saveGoshuinBackup_(body && body.payload ? body.payload : {}, new Date().toISOString());
+      return Object.assign({ status: 'ok', version: APP_VERSION }, resG);
+    } finally {
+      try { lockG.releaseLock(); } catch (ignore) {}
+    }
+  }
+
+  if (action === 'uploadGoshuinPhoto') {
+    const lockGP = LockService.getScriptLock();
+    if (!lockGP.tryLock(15000)) {
+      return { ok: false, status: 'error', error: '別の保存処理が実行中です。数秒後にお試しください。' };
+    }
+    try {
+      const resGP = pb_uploadGoshuinPhoto_(body && body.fileName ? body.fileName : '', body && body.dataUrl ? body.dataUrl : '');
+      return Object.assign({ status: 'ok', version: APP_VERSION }, resGP);
+    } finally {
+      try { lockGP.releaseLock(); } catch (ignore) {}
+    }
   }
 
   if (action === 'scheduleOneShotBackupTest') {
