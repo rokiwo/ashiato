@@ -4882,6 +4882,49 @@ details.kf-details[open] summary::after {
     return '¥0';
   }
 
+  const BALANCE_MASK_STORAGE_KEY = 'ashiato_balance_mask_v1';
+
+  function isBalanceMasked() {
+    try {
+      return localStorage.getItem(BALANCE_MASK_STORAGE_KEY) === '1';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function setBalanceMasked(masked) {
+    try {
+      localStorage.setItem(BALANCE_MASK_STORAGE_KEY, masked ? '1' : '0');
+    } catch (e) {}
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: 'life-hub:balance-mask-changed', masked: Boolean(masked) }, window.location.origin);
+      }
+    } catch (e) {}
+  }
+
+  function yenMask(n) {
+    return isBalanceMasked() ? '¥••••••' : yen(n);
+  }
+
+  function signedYenMask(n) {
+    return isBalanceMasked() ? '±¥••••' : signedYen(n);
+  }
+
+  function renderBalanceEyeBtn(variant) {
+    const masked = isBalanceMasked();
+    const cls = variant === 'light' ? 'kf-eye-btn kf-eye-btn-light' : 'kf-eye-btn';
+    const svg = masked
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+    return (
+      '<button type="button" class="' + cls + '" data-action="toggle-balance-mask" aria-label="' + (masked ? '金額を表示' : '金額を隠す') + '" title="' + (masked ? '金額を表示する' : '金額を目隠しする') + '">' +
+        svg +
+        '<span>' + (masked ? '表示' : '隠す') + '</span>' +
+      '</button>'
+    );
+  }
+
   function shiftMonth(ym, delta) {
     const parts = ym.split('-').map(Number);
     const dt = new Date(parts[0], parts[1] - 1 + delta, 1);
@@ -5225,18 +5268,21 @@ details.kf-details[open] summary::after {
       key: 'hero',
       isHero: true,
       title: ui.showNisa ? '💰 合計残高（銀行＋NISA）' : '💰 合計残高（銀行口座）',
-      summaryText: yen(heroTotal),
+      summaryText: yenMask(heroTotal),
       bodyHtml:
         '<div class="kf-hero-acc-body">' +
           '<div class="kf-hero-label" style="margin-bottom:2px;">' +
             '<span style="font-size:11.5px;opacity:0.85;">' +
               (ui.showNisa
-                ? '🏦 銀行 ' + yen(bankTotal) + ' ＋ 📈 NISA ' + yen(inv.nisaTotal.value) + (ui.showIdeco ? '（iDeCo別枠）' : '')
+                ? '🏦 銀行 ' + yenMask(bankTotal) + ' ＋ 📈 NISA ' + yenMask(inv.nisaTotal.value) + (ui.showIdeco ? '（iDeCo別枠）' : '')
                 : '🏦 銀行口座（' + banks.length + '口座）の合計残高') +
             '</span>' +
             '<button type="button" class="kf-link-btn" style="color:#FDBA74;" data-action="go-accounts" data-sub="banks">口座管理 ›</button>' +
           '</div>' +
-          '<div class="kf-hero-amount num">' + yen(heroTotal) + '</div>' +
+          '<div class="kf-hero-amount-row">' +
+            '<div class="kf-hero-amount num">' + yenMask(heroTotal) + '</div>' +
+            renderBalanceEyeBtn('dark') +
+          '</div>' +
           (state.store.aggregationStartDate
             ? '<div style="margin-top:8px;">' +
                 '<button type="button" data-action="open-modal" data-modal="start-date" style="background:rgba(255,255,255,0.14);border:1px solid rgba(255,255,255,0.22);color:#FDE68A;border-radius:999px;padding:3px 10px;font-size:11px;font-weight:800;cursor:pointer;">🗓️ 集計開始：' + esc(state.store.aggregationStartDate.replace(/-/g, '/')) + '〜</button>' +
@@ -5245,15 +5291,15 @@ details.kf-details[open] summary::after {
           '<div class="kf-hero-grid">' +
             '<div>' +
               '<div class="kf-hero-stat-label">今月の支出</div>' +
-              '<div class="kf-hero-stat-val num">' + yen(monthStats.totalExpense) + '</div>' +
+              '<div class="kf-hero-stat-val num">' + yenMask(monthStats.totalExpense) + '</div>' +
             '</div>' +
             '<div>' +
               '<div class="kf-hero-stat-label">うち固定費</div>' +
-              '<div class="kf-hero-stat-val num">' + yen(monthStats.fixedExpense) + '</div>' +
+              '<div class="kf-hero-stat-val num">' + yenMask(monthStats.fixedExpense) + '</div>' +
             '</div>' +
             '<div>' +
               '<div class="kf-hero-stat-label">カード確定引落</div>' +
-              '<div class="kf-hero-stat-val num" style="color:#FDBA74;">' + yen(totalCardClosed) + '</div>' +
+              '<div class="kf-hero-stat-val num" style="color:#FDBA74;">' + yenMask(totalCardClosed) + '</div>' +
             '</div>' +
           '</div>' +
         '</div>'
@@ -5263,7 +5309,7 @@ details.kf-details[open] summary::after {
     sectionsMap.banks = {
       key: 'banks',
       title: '🏦 銀行口座',
-      summaryText: yen(bankTotal),
+      summaryText: yenMask(bankTotal),
       bodyHtml:
         '<div class="kf-acc-sub-actions">' +
           '<span class="kf-row-sub">' + banks.length + '口座</span>' +
@@ -5283,7 +5329,7 @@ details.kf-details[open] summary::after {
                       '</div>' +
                     '</div>' +
                     '<div class="kf-row-right">' +
-                      '<div class="kf-row-amount num ' + (b.balance < 0 ? 'text-rose' : '') + '">' + yen(b.balance) + '</div>' +
+                      '<div class="kf-row-amount num ' + (b.balance < 0 ? 'text-rose' : '') + '">' + yenMask(b.balance) + '</div>' +
                     '</div>' +
                   '</button>'
                 );
@@ -5335,8 +5381,8 @@ details.kf-details[open] summary::after {
 
     // 5. NISA / iDeCo / Reserve Summary Card (respects uiPrefs)
     if (ui.showNisa || ui.showIdeco || ui.showReserves) {
-      const nisaGainStr = signedYen(inv.nisaTotal.gain.diff);
-      const idecoGainStr = signedYen(inv.idecoTotal.gain.diff);
+      const nisaGainStr = signedYenMask(inv.nisaTotal.gain.diff);
+      const idecoGainStr = signedYenMask(inv.idecoTotal.gain.diff);
       const firstIdeco = inv.idecoItems[0];
       const titleParts = [];
       if (ui.showNisa) titleParts.push('NISA');
@@ -5349,7 +5395,7 @@ details.kf-details[open] summary::after {
       sectionsMap.invest = {
         key: 'invest',
         title: secIcon + ' ' + titleParts.join('・'),
-        summaryText: yen(investSumVal),
+        summaryText: yenMask(investSumVal),
         bodyHtml:
           '<div class="kf-acc-sub-actions">' +
             '<span class="kf-row-sub">資産・積立内訳</span>' +
@@ -5360,14 +5406,14 @@ details.kf-details[open] summary::after {
                 (ui.showNisa
                   ? '<div class="kf-inv-box" data-action="go-accounts" data-sub="invest" style="cursor:pointer;">' +
                       '<div class="kf-inv-label"><span>NISA 合計</span><span class="kf-badge kf-badge-indigo">' + inv.nisaItems.length + '口座</span></div>' +
-                      '<div class="kf-inv-val num">' + yen(inv.nisaTotal.value) + '</div>' +
+                      '<div class="kf-inv-val num">' + yenMask(inv.nisaTotal.value) + '</div>' +
                       '<div class="kf-inv-sub num ' + (inv.nisaTotal.gain.diff >= 0 ? 'text-emerald' : 'text-rose') + '">損益 ' + nisaGainStr + '</div>' +
                     '</div>'
                   : '') +
                 (ui.showIdeco
                   ? '<div class="kf-inv-box" data-action="go-accounts" data-sub="invest" style="cursor:pointer;">' +
                       '<div class="kf-inv-label"><span>iDeCo</span><span class="kf-badge kf-badge-emerald">' + esc(firstIdeco ? firstIdeco.durationLabel : '0か月') + '</span></div>' +
-                      '<div class="kf-inv-val num">' + yen(inv.idecoTotal.value) + '</div>' +
+                      '<div class="kf-inv-val num">' + yenMask(inv.idecoTotal.value) + '</div>' +
                       '<div class="kf-inv-sub num ' + (inv.idecoTotal.gain.diff >= 0 ? 'text-emerald' : 'text-rose') + '">損益 ' + idecoGainStr + '</div>' +
                     '</div>'
                   : '') +
@@ -5376,7 +5422,7 @@ details.kf-details[open] summary::after {
           (ui.showReserves
             ? '<div class="kf-flex-between' + (ui.showNisa || ui.showIdeco ? ' kf-mt-8" style="padding-top:8px;border-top:1px solid var(--border);' : '" style="') + '">' +
                 '<span class="kf-row-sub">🐖 その他積立口座（' + reserves.length + '件）</span>' +
-                '<span class="num" style="font-weight:800;color:var(--navy);">' + yen(otherReserveTotal) + '</span>' +
+                '<span class="num" style="font-weight:800;color:var(--navy);">' + yenMask(otherReserveTotal) + '</span>' +
               '</div>'
             : '')
       };
@@ -5389,7 +5435,7 @@ details.kf-details[open] summary::after {
       sectionsMap.loans = {
         key: 'loans',
         title: '🏠 ローン残高',
-        summaryText: '残 ' + yen(totalLoanRem),
+        summaryText: '残 ' + yenMask(totalLoanRem),
         bodyHtml:
           '<div class="kf-acc-sub-actions">' +
             '<span class="kf-row-sub">' + configuredLoans.length + '件</span>' +
@@ -5406,7 +5452,7 @@ details.kf-details[open] summary::after {
                       '<div class="kf-row-sub">' + esc(it.remainingLabel) + '</div>' +
                     '</div>' +
                   '</div>' +
-                  '<div class="kf-row-right"><div class="kf-row-amount num text-rose">' + yen(it.remaining) + '</div></div>' +
+                  '<div class="kf-row-right"><div class="kf-row-amount num text-rose">' + yenMask(it.remaining) + '</div></div>' +
                 '</button>'
               );
             }).join('') +
@@ -5984,9 +6030,12 @@ details.kf-details[open] summary::after {
         '<div class="kf-sec-head">' +
           '<div>' +
             '<div class="kf-sec-title">🏦 銀行口座</div>' +
-            '<div class="kf-row-sub">合計残高：<strong class="num" style="color:var(--navy);">' + yen(bankTotal) + '</strong></div>' +
+            '<div class="kf-row-sub">合計残高：<strong class="num" style="color:var(--navy);">' + yenMask(bankTotal) + '</strong></div>' +
           '</div>' +
-          '<button type="button" class="kf-btn kf-btn-emerald kf-btn-sm" data-action="open-account-modal" data-acctype="bank">＋ 銀行口座を登録</button>' +
+          '<div class="kf-flex-gap">' +
+            renderBalanceEyeBtn('light') +
+            '<button type="button" class="kf-btn kf-btn-emerald kf-btn-sm" data-action="open-account-modal" data-acctype="bank">＋ 銀行口座を登録</button>' +
+          '</div>' +
         '</div>' +
         '<div class="kf-list">' +
           (banks.length === 0
@@ -6002,7 +6051,7 @@ details.kf-details[open] summary::after {
                       '</div>' +
                     '</div>' +
                     '<div class="kf-row-right">' +
-                      '<div class="kf-row-amount num ' + (b.balance < 0 ? 'text-rose' : 'text-emerald') + '">' + yen(b.balance) + '</div>' +
+                      '<div class="kf-row-amount num ' + (b.balance < 0 ? 'text-rose' : 'text-emerald') + '">' + yenMask(b.balance) + '</div>' +
                     '</div>' +
                   '</button>'
                 );
@@ -6016,7 +6065,7 @@ details.kf-details[open] summary::after {
             '<div class="kf-sec-head">' +
               '<div>' +
                 '<div class="kf-sec-title">🏠 ローン残高管理</div>' +
-                '<div class="kf-row-sub">残高合計：<strong class="num text-rose">' + yen(loanSummary.totalRemaining) + '</strong></div>' +
+                '<div class="kf-row-sub">残高合計：<strong class="num text-rose">' + yenMask(loanSummary.totalRemaining) + '</strong></div>' +
               '</div>' +
               '<button type="button" class="kf-btn kf-btn-soft kf-btn-sm" data-action="open-loan-modal">＋ ローン追加</button>' +
             '</div>' +
@@ -6035,13 +6084,13 @@ details.kf-details[open] summary::after {
                               '<div class="kf-row-title">' + esc(l.name) + '</div>' +
                               '<div class="kf-row-sub">' +
                                 esc(it.remainingLabel) +
-                                (it.rule ? '・毎月 ' + yen(it.monthlyAmount) + ' 自動減算' : '') +
+                                (it.rule ? '・毎月 ' + yenMask(it.monthlyAmount) + ' 自動減算' : '') +
                               '</div>' +
                             '</div>' +
                           '</div>' +
                           '<div class="kf-row-right">' +
                             '<div class="kf-row-amount num ' + (l.isConfigured ? 'text-rose' : 'text-muted') + '">' +
-                              (l.isConfigured ? yen(it.remaining) : '未設定') +
+                              (l.isConfigured ? yenMask(it.remaining) : '未設定') +
                             '</div>' +
                           '</div>' +
                         '</div>' +
@@ -6051,7 +6100,7 @@ details.kf-details[open] summary::after {
                         '</div>' +
                         (preps.length > 0
                           ? '<details class="kf-details">' +
-                              '<summary>📜 繰り上げ返済履歴（' + preps.length + '件 / 計 ' + yen(it.prepaidTotal) + '）</summary>' +
+                              '<summary>📜 繰り上げ返済履歴（' + preps.length + '件 / 計 ' + yenMask(it.prepaidTotal) + '）</summary>' +
                               '<div class="kf-list kf-mt-8">' +
                                 preps.map(function (p) {
                                   const bank = getAccountById(p.fromAccountId);
@@ -6062,7 +6111,7 @@ details.kf-details[open] summary::after {
                                         '<div class="kf-row-sub">' + esc(bank ? bank.name + 'より引落' : '残高減算のみ') + '</div>' +
                                       '</div>' +
                                       '<div class="kf-flex-gap">' +
-                                        '<strong class="num text-emerald">-' + yen(p.amount) + '</strong>' +
+                                        '<strong class="num text-emerald">-' + yenMask(p.amount) + '</strong>' +
                                         '<button type="button" class="kf-link-btn text-rose" data-action="undo-loan-prepay" data-loanid="' + esc(l.id) + '" data-prepayid="' + esc(p.id) + '">取消</button>' +
                                       '</div>' +
                                     '</div>'
@@ -6082,7 +6131,7 @@ details.kf-details[open] summary::after {
         '<div class="kf-sec-head">' +
           '<div>' +
             '<div class="kf-sec-title">👛 現金・電子マネー</div>' +
-            '<div class="kf-row-sub">合計：<strong class="num">' + yen(cashTotal) + '</strong></div>' +
+            '<div class="kf-row-sub">合計：<strong class="num">' + yenMask(cashTotal) + '</strong></div>' +
           '</div>' +
           '<button type="button" class="kf-btn kf-btn-soft kf-btn-sm" data-action="open-account-modal" data-acctype="emoney">＋ 追加</button>' +
         '</div>' +
@@ -6102,7 +6151,7 @@ details.kf-details[open] summary::after {
                   '</div>' +
                 '</button>' +
                 '<div class="kf-flex-gap" style="flex-shrink:0;">' +
-                  '<div class="kf-row-amount num">' + yen(a.balance) + '</div>' +
+                  '<div class="kf-row-amount num">' + yenMask(a.balance) + '</div>' +
                   (isEmoney
                     ? '<button type="button" class="kf-btn kf-btn-soft kf-btn-sm" data-action="open-charge-modal" data-accid="' + esc(a.id) + '">チャージ</button>'
                     : '') +
@@ -6235,8 +6284,8 @@ details.kf-details[open] summary::after {
 
     function gainBadge(gain) {
       const cls = gain.diff >= 0 ? 'kf-badge-emerald' : 'kf-badge-rose';
-      const pctStr = gain.pct ? ' (' + (gain.diff >= 0 ? '+' : '') + gain.pct.toFixed(1) + '%)' : '';
-      return '<span class="kf-badge ' + cls + ' num">' + signedYen(gain.diff) + pctStr + '</span>';
+      const pctStr = (!isBalanceMasked() && gain.pct) ? ' (' + (gain.diff >= 0 ? '+' : '') + gain.pct.toFixed(1) + '%)' : '';
+      return '<span class="kf-badge ' + cls + ' num">' + signedYenMask(gain.diff) + pctStr + '</span>';
     }
 
     return (
@@ -6246,13 +6295,14 @@ details.kf-details[open] summary::after {
             '<div class="kf-flex-between">' +
               '<div>' +
                 '<div style="font-size:12px;font-weight:800;color:var(--indigo);">' + overviewTitle + '</div>' +
-                '<div class="num" style="font-size:28px;font-weight:900;color:var(--navy);line-height:1.2;margin-top:2px;">' + yen(overviewVal) + '</div>' +
+                '<div class="num" style="font-size:28px;font-weight:900;color:var(--navy);line-height:1.2;margin-top:2px;">' + yenMask(overviewVal) + '</div>' +
                 '<div class="kf-flex-gap" style="margin-top:6px;">' +
-                  '<span class="kf-row-sub num">元本 ' + yen(overviewPri) + '</span>' +
+                  '<span class="kf-row-sub num">元本 ' + yenMask(overviewPri) + '</span>' +
                   gainBadge(overviewGain) +
-                  (ui.showNisa && ui.showIdeco && inv.wowTotal !== null ? '<span class="kf-badge kf-badge-slate num">先週比 ' + signedYen(inv.wowTotal) + '</span>' : '') +
+                  (ui.showNisa && ui.showIdeco && inv.wowTotal !== null ? '<span class="kf-badge kf-badge-slate num">先週比 ' + signedYenMask(inv.wowTotal) + '</span>' : '') +
                 '</div>' +
               '</div>' +
+              renderBalanceEyeBtn('light') +
             '</div>' +
             '<div class="kf-grid-2 kf-mt-12">' +
               '<button type="button" class="kf-btn kf-btn-indigo" data-action="open-friday-modal">📅 金曜の金額記録</button>' +
@@ -6269,7 +6319,7 @@ details.kf-details[open] summary::after {
         ? '<section class="kf-card">' +
             '<div class="kf-sec-head">' +
               '<div>' +
-                '<div class="kf-sec-title">📈 NISA口座（' + inv.nisaItems.length + '口座 / <span class="num">' + yen(inv.nisaTotal.value) + '</span>）</div>' +
+                '<div class="kf-sec-title">📈 NISA口座（' + inv.nisaItems.length + '口座 / <span class="num">' + yenMask(inv.nisaTotal.value) + '</span>）</div>' +
                 '<div class="kf-row-sub">タップして口座名・累計年数・元本・固定費連動を編集</div>' +
               '</div>' +
               gainBadge(inv.nisaTotal.gain) +
@@ -6290,14 +6340,14 @@ details.kf-details[open] summary::after {
                         '<div class="kf-row-title">' + esc(acc.name) + '</div>' +
                         '<div class="kf-flex-gap" style="margin-top:2px;">' + modeBadge + '</div>' +
                         '<div class="kf-row-sub num" style="margin-top:2px;">' +
-                          '元本 ' + yen(it.principal) +
-                          (it.rule ? ' / 固定費連動 月' + yen(it.monthlyAmount) : '') +
+                          '元本 ' + yenMask(it.principal) +
+                          (it.rule ? ' / 固定費連動 月' + yenMask(it.monthlyAmount) : '') +
                         '</div>' +
                       '</div>' +
                     '</div>' +
                     '<div class="kf-row-right">' +
-                      '<div class="kf-row-amount num">' + yen(it.value) + '</div>' +
-                      '<div class="kf-row-sub num ' + (it.gain.diff >= 0 ? 'text-emerald' : 'text-rose') + '">' + signedYen(it.gain.diff) + '</div>' +
+                      '<div class="kf-row-amount num">' + yenMask(it.value) + '</div>' +
+                      '<div class="kf-row-sub num ' + (it.gain.diff >= 0 ? 'text-emerald' : 'text-rose') + '">' + signedYenMask(it.gain.diff) + '</div>' +
                     '</div>' +
                   '</button>'
                 );
@@ -6310,7 +6360,7 @@ details.kf-details[open] summary::after {
       (ui.showIdeco
         ? '<section class="kf-card">' +
             '<div class="kf-sec-head">' +
-              '<div class="kf-sec-title">🛡️ iDeCo（<span class="num">' + yen(inv.idecoTotal.value) + '</span>）</div>' +
+              '<div class="kf-sec-title">🛡️ iDeCo（<span class="num">' + yenMask(inv.idecoTotal.value) + '</span>）</div>' +
               '<div class="kf-flex-gap">' +
                 (inv.idecoItems.length > 0 ? gainBadge(inv.idecoTotal.gain) : '') +
                 '<button type="button" class="kf-btn kf-btn-soft kf-btn-sm" data-action="open-inv-account-modal" data-group="ideco">＋ 追加</button>' +
@@ -6330,12 +6380,12 @@ details.kf-details[open] summary::after {
                           '<div class="kf-icon-box">🛡️</div>' +
                           '<div style="min-width:0;">' +
                             '<div class="kf-row-title">' + esc(acc.name) + ' <span class="kf-badge kf-badge-emerald">累計 ' + esc(it.durationLabel) + '</span></div>' +
-                            '<div class="kf-row-sub num">元本 ' + yen(it.principal) + (it.rule ? ' / 固定費連動 月' + yen(it.monthlyAmount) : '') + '（タップで累計年数・元本を編集）</div>' +
+                            '<div class="kf-row-sub num">元本 ' + yenMask(it.principal) + (it.rule ? ' / 固定費連動 月' + yenMask(it.monthlyAmount) : '') + '（タップで累計年数・元本を編集）</div>' +
                           '</div>' +
                         '</div>' +
                         '<div class="kf-row-right">' +
-                          '<div class="kf-row-amount num">' + yen(it.value) + '</div>' +
-                          '<div class="kf-row-sub num ' + (it.gain.diff >= 0 ? 'text-emerald' : 'text-rose') + '">' + signedYen(it.gain.diff) + '</div>' +
+                          '<div class="kf-row-amount num">' + yenMask(it.value) + '</div>' +
+                          '<div class="kf-row-sub num ' + (it.gain.diff >= 0 ? 'text-emerald' : 'text-rose') + '">' + signedYenMask(it.gain.diff) + '</div>' +
                         '</div>' +
                       '</button>'
                     );
@@ -6411,7 +6461,7 @@ details.kf-details[open] summary::after {
             '<div class="kf-sec-head">' +
               '<div>' +
                 '<div class="kf-sec-title">🐖 その他の積立口座</div>' +
-                '<div class="kf-row-sub">合計：<strong class="num">' + yen(reserveTotal) + '</strong></div>' +
+                '<div class="kf-row-sub">合計：<strong class="num">' + yenMask(reserveTotal) + '</strong></div>' +
               '</div>' +
               '<button type="button" class="kf-btn kf-btn-soft kf-btn-sm" data-action="open-account-modal" data-acctype="reserve">＋ 積立追加</button>' +
             '</div>' +
@@ -6437,7 +6487,7 @@ details.kf-details[open] summary::after {
                           '</div>' +
                         '</button>' +
                         '<div class="kf-flex-gap" style="flex-shrink:0;">' +
-                          '<div class="kf-row-amount num">' + yen(r.balance) + '</div>' +
+                          '<div class="kf-row-amount num">' + yenMask(r.balance) + '</div>' +
                           '<button type="button" class="kf-btn kf-btn-soft kf-btn-sm" data-action="open-reserve-spend-modal" data-accid="' + esc(r.id) + '">使う</button>' +
                         '</div>' +
                       '</div>'
@@ -9803,6 +9853,10 @@ details.kf-details[open] summary::after {
     if (IS_HUB_EMBED) {
       window.addEventListener('message', function (ev) {
         const msg = ev && ev.data;
+        if (msg && msg.type === 'hub:balance-mask-changed') {
+          render();
+          return;
+        }
         if (!msg || msg.type !== 'hub:kakeibo-action') return;
         if (msg.action === 'open-input') {
           stopVoiceInput();

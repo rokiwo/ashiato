@@ -477,6 +477,34 @@ body {
   flex-shrink: 0;
 }
 
+.dash-eye-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid #CBD5E1;
+  background: #F8FAFC;
+  color: #475569;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background 0.12s ease, transform 0.12s ease;
+}
+.dash-eye-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.dash-eye-btn.is-masked {
+  background: #E2E8F0;
+  color: #1E293B;
+  border-color: #94A3B8;
+}
+.dash-eye-btn:active {
+  transform: scale(0.92);
+}
+
 .dash-pill-stack {
   display: flex;
   flex-direction: column;

@@ -329,7 +329,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.27',
+      version: 'v8.4.28',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -352,7 +352,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.27',
+      version: 'v8.4.28',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -2334,7 +2334,28 @@
     return Boolean(t && (t.source === 'recurring' || t.recurringRuleId));
   }
 
-  function buildExpenseDonutHtml(slices, totalAmount, centerLabel) {
+  const HUB_BALANCE_MASK_KEY = 'ashiato_balance_mask_v1';
+
+  function isHubBalanceMasked() {
+    try {
+      return localStorage.getItem(HUB_BALANCE_MASK_KEY) === '1';
+    } catch (ignore) {
+      return false;
+    }
+  }
+
+  function updateHomeBudgetEyeBtnUi(masked) {
+    const btn = document.getElementById('dashBudgetEyeBtn');
+    if (!btn) return;
+    btn.classList.toggle('is-masked', masked);
+    btn.setAttribute('aria-label', masked ? '金額を表示' : '金額を目隠し');
+    btn.setAttribute('title', masked ? '金額を表示する' : '金額を目隠しする');
+    btn.innerHTML = masked
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+  }
+
+  function buildExpenseDonutHtml(slices, totalAmount, centerLabel, masked = false) {
     const r = 42;
     const cx = 60;
     const cy = 60;
@@ -2347,7 +2368,7 @@
         </svg>
         <div class="dash-donut-center">
           <span class="dash-donut-center-lbl">${escapeHtml(centerLabel)}</span>
-          <span class="dash-donut-center-val">¥0</span>
+          <span class="dash-donut-center-val">${masked ? '¥••••' : '¥0'}</span>
         </div>
       `;
     }
@@ -2368,7 +2389,7 @@
       </svg>
       <div class="dash-donut-center">
         <span class="dash-donut-center-lbl">${escapeHtml(centerLabel)}</span>
-        <span class="dash-donut-center-val">¥${Math.round(totalAmount).toLocaleString()}</span>
+        <span class="dash-donut-center-val">${masked ? '¥••••' : `¥${Math.round(totalAmount).toLocaleString()}`}</span>
       </div>
     `;
   }
@@ -2499,10 +2520,13 @@
         ? Math.max(0, Math.round(Number(kSet.monthlyBudget) || 0))
         : 100000);
 
+    const masked = isHubBalanceMasked();
+    updateHomeBudgetEyeBtnUi(masked);
+
     if (!kStore || !Array.isArray(kStore.accounts)) {
       if (remainLabelEl) remainLabelEl.textContent = budget > 0 ? '今月の予算残り' : '今月の予算';
       if (remainNumEl) {
-        remainNumEl.textContent = budget > 0 ? `¥${budget.toLocaleString()}` : '未設定';
+        remainNumEl.textContent = budget > 0 ? (masked ? '¥••••••' : `¥${budget.toLocaleString()}`) : '未設定';
         remainNumEl.className = 'dash-balance-num';
       }
       if (remainPillEl) remainPillEl.hidden = true;
@@ -2511,8 +2535,8 @@
         fillEl.className = 'dash-bar-fill';
       }
       if (pctEl) pctEl.textContent = '0%';
-      if (subEl) subEl.textContent = budget > 0 ? `支出：¥0 ／ 予算 ¥${budget.toLocaleString()}` : '右上の「予算設定」から今月の予算を指定できます';
-      if (donutWrap) donutWrap.innerHTML = buildExpenseDonutHtml([], 0, '支出');
+      if (subEl) subEl.textContent = budget > 0 ? (masked ? '支出：¥•••• ／ 予算 ¥••••' : `支出：¥0 ／ 予算 ¥${budget.toLocaleString()}`) : '右上の「予算設定」から今月の予算を指定できます';
+      if (donutWrap) donutWrap.innerHTML = buildExpenseDonutHtml([], 0, '支出', masked);
       if (legendEl) legendEl.innerHTML = '<span class="dash-muted">支出データはまだありません</span>';
       return;
     }
@@ -2567,10 +2591,10 @@
     if (remainNumEl) {
       if (budget > 0) {
         const sign = remain < 0 ? '-' : '';
-        remainNumEl.textContent = `${sign}¥${Math.abs(Math.round(remain)).toLocaleString()}`;
+        remainNumEl.textContent = masked ? '¥••••••' : `${sign}¥${Math.abs(Math.round(remain)).toLocaleString()}`;
         remainNumEl.className = 'dash-balance-num' + (remain < 0 ? ' is-over' : ratio >= 80 ? ' is-warn' : '');
       } else {
-        remainNumEl.textContent = `¥${Math.round(shownExpense).toLocaleString()}`;
+        remainNumEl.textContent = masked ? '¥••••••' : `¥${Math.round(shownExpense).toLocaleString()}`;
         remainNumEl.className = 'dash-balance-num';
       }
     }
@@ -2579,7 +2603,7 @@
       if (budget > 0 && remain < 0) {
         remainPillEl.hidden = false;
         remainPillEl.className = 'dash-remain-pill';
-        remainPillEl.textContent = `予算超過 +¥${Math.abs(Math.round(remain)).toLocaleString()}`;
+        remainPillEl.textContent = masked ? '予算超過' : `予算超過 +¥${Math.abs(Math.round(remain)).toLocaleString()}`;
       } else if (budget > 0 && ratio >= 80) {
         remainPillEl.hidden = false;
         remainPillEl.className = 'dash-remain-pill warn';
@@ -2597,13 +2621,17 @@
 
     if (subEl) {
       if (budget > 0) {
-        subEl.textContent = isAllScope
-          ? `変動費 ¥${Math.round(variableExpense).toLocaleString()} ＋ 固定費 ¥${Math.round(fixedExpense).toLocaleString()} ／ 予算 ¥${budget.toLocaleString()}`
-          : `変動費支出 ¥${Math.round(variableExpense).toLocaleString()} ／ 予算 ¥${budget.toLocaleString()}`;
+        subEl.textContent = masked
+          ? (isAllScope ? '変動費 ¥•••• ＋ 固定費 ¥•••• ／ 予算 ¥••••' : '変動費支出 ¥•••• ／ 予算 ¥••••')
+          : (isAllScope
+              ? `変動費 ¥${Math.round(variableExpense).toLocaleString()} ＋ 固定費 ¥${Math.round(fixedExpense).toLocaleString()} ／ 予算 ¥${budget.toLocaleString()}`
+              : `変動費支出 ¥${Math.round(variableExpense).toLocaleString()} ／ 予算 ¥${budget.toLocaleString()}`);
       } else {
-        subEl.textContent = isAllScope
-          ? `変動費 ¥${Math.round(variableExpense).toLocaleString()} ＋ 固定費 ¥${Math.round(fixedExpense).toLocaleString()}（右上の予算設定から指定可）`
-          : '右上の「予算設定」から今月の予算を指定できます';
+        subEl.textContent = masked
+          ? (isAllScope ? '変動費 ¥•••• ＋ 固定費 ¥••••（右上の予算設定から指定可）' : '右上の「予算設定」から今月の予算を指定できます')
+          : (isAllScope
+              ? `変動費 ¥${Math.round(variableExpense).toLocaleString()} ＋ 固定費 ¥${Math.round(fixedExpense).toLocaleString()}（右上の予算設定から指定可）`
+              : '右上の「予算設定」から今月の予算を指定できます');
       }
     }
 
@@ -2627,7 +2655,7 @@
     }
 
     if (donutWrap) {
-      donutWrap.innerHTML = buildExpenseDonutHtml(slices, shownExpense, isAllScope ? '全支出' : '変動費');
+      donutWrap.innerHTML = buildExpenseDonutHtml(slices, shownExpense, isAllScope ? '全支出' : '変動費', masked);
     }
 
     if (legendEl) {
@@ -2643,7 +2671,7 @@
                 <span class="dash-legend-name">${escapeHtml(s.name)}</span>
               </div>
               <div class="dash-legend-right">
-                ¥${Math.round(s.amount).toLocaleString()}<span class="dash-legend-pct">${p}%</span>
+                ${masked ? '¥••••' : `¥${Math.round(s.amount).toLocaleString()}`}<span class="dash-legend-pct">${p}%</span>
               </div>
             </div>
           `;
@@ -5109,6 +5137,20 @@
         refreshBudgetCard();
       });
     });
+    const dashBudgetEyeBtn = document.getElementById('dashBudgetEyeBtn');
+    if (dashBudgetEyeBtn) {
+      dashBudgetEyeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const next = !isHubBalanceMasked();
+        safeSetLs(HUB_BALANCE_MASK_KEY, next ? '1' : '0');
+        refreshBudgetCard();
+        try {
+          const kWin = document.getElementById('frame-kakeibo')?.contentWindow;
+          if (kWin) kWin.postMessage({ type: 'hub:balance-mask-changed', masked: next }, window.location.origin);
+        } catch (ignore) {}
+        showToast(next ? '🙈 金額を目隠ししました' : '👁️ 金額を表示しました');
+      });
+    }
     const dashEditBudgetBtn = document.getElementById('dashEditBudgetBtn');
     if (dashEditBudgetBtn) {
       dashEditBudgetBtn.addEventListener('click', async (e) => {
@@ -6036,22 +6078,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.27',
+        url: './gas/ashiato_main_gas.gs?v=8.4.28',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.27',
+        url: './gas/paircal_sync_gas.gs?v=8.4.28',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.27',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.28',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.27',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.28',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }
