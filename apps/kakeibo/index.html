@@ -340,11 +340,61 @@ html.is-ios .kf-shell.kf-hub-embed.kf-hub-input .kf-main {
   justify-content: space-between;
 }
 
-.kf-hero-amount {
-  font-size: 32px;
-  font-weight: 900;
+.kf-hero-amount-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 10px;
   margin-top: 2px;
+  width: 100%;
+}
+
+.kf-hero-amount {
+  font-size: 30px;
+  font-weight: 900;
   line-height: 1.15;
+  min-width: 0;
+  flex: 1 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kf-eye-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+.kf-eye-btn:active {
+  transform: scale(0.95);
+  background: rgba(255, 255, 255, 0.26);
+}
+.kf-eye-btn svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.kf-eye-btn-light {
+  border-color: var(--border);
+  background: var(--surface-soft);
+  color: var(--text-sub);
+}
+.kf-eye-btn-light:active {
+  background: var(--border);
 }
 
 .kf-hero-grid {
@@ -8368,6 +8418,11 @@ details.kf-details[open] summary::after {
       pushNavState();
       render();
       window.scrollTo(0, 0);
+    } else if (action === 'toggle-balance-mask') {
+      const next = !isBalanceMasked();
+      setBalanceMasked(next);
+      render();
+      showToast(next ? '🙈 金額を目隠ししました' : '👁️ 金額を表示しました');
     } else if (action === 'go-accounts') {
       state.activeTab = 'accounts';
       state.accountsSubTab = btn.getAttribute('data-sub') || 'banks';

@@ -477,19 +477,35 @@ body {
   flex-shrink: 0;
 }
 
+.dash-balance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+.dash-balance-row .dash-balance-num {
+  min-width: 0;
+  flex: 1 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .dash-eye-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   border-radius: 999px;
   border: 1px solid #CBD5E1;
   background: #F8FAFC;
   color: #475569;
   cursor: pointer;
   padding: 0;
-  flex-shrink: 0;
+  flex: 0 0 auto;
   transition: background 0.12s ease, transform 0.12s ease;
 }
 .dash-eye-btn svg {
