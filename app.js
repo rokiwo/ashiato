@@ -329,7 +329,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.24',
+      version: 'v8.4.25',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -352,7 +352,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.24',
+      version: 'v8.4.25',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -3918,8 +3918,58 @@
         safeSetLs(HUB_MEAL_LOGS_CACHE_KEY, JSON.stringify({ mealLogs: msg.mealLogs, updatedAt: Date.now() }));
         if (currentTab === 'home') void renderTodayPlannedMealsCard(msg.mealLogs);
       }
+    } else if (msg.type === 'life-hub:add-goshuin-calendar-event' && msg.name) {
+      void handleGoshuinAddCalendarEvent(msg);
+    } else if (msg.type === 'life-hub:goshuin-updated') {
+      schedulePersonalDriveBackup(5000);
     }
   });
+
+  async function handleGoshuinAddCalendarEvent(payload) {
+    const cleanName = String(payload && payload.name || '').trim();
+    if (!cleanName) return;
+    const rawDate = String(payload && payload.date || '').trim();
+    const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : todayYmd();
+    const title = `⛩️ ${cleanName} 参拝`;
+    const memoParts = [];
+    if (payload && payload.address) memoParts.push(String(payload.address).trim());
+    if (payload && payload.memo) memoParts.push(String(payload.memo).trim());
+    const memo = memoParts.filter(Boolean).join('\n');
+
+    const cfg = loadHubConfig();
+    const myPid = getActivePartnerId(cfg);
+    const pStore = await ensurePaircalStore();
+    const exists = Object.values(pStore.events || {}).some((ev) =>
+      ev && !ev.deletedAt && !ev.isTask && ev.date === dateStr && String(ev.title || '').trim() === title
+    );
+    if (exists) {
+      showToast(`📅 ${dateStr} の「${title}」はすでにカレンダーにあります`);
+      return;
+    }
+
+    const id = 'hub_goshuin_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+    const nowIso = new Date().toISOString();
+    pStore.events[id] = {
+      id,
+      date: dateStr,
+      title,
+      categoryId: 'shared',
+      isAllDay: true,
+      memo: memo || undefined,
+      isTask: false,
+      isShoppingItem: false,
+      isCompleted: false,
+      notifyTarget: 'both',
+      googleCalSynced: false,
+      createdBy: myPid,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+    await savePaircalStore(pStore);
+    await refreshCalendarCard(false);
+    notifyPaircalStoreChanged(true);
+    showToast(`📅 ${dateStr} のカレンダーに「${title}」を追加しました`);
+  }
 
   async function loadSplashFieldsIntoSettings(ownerKey) {
     const cur = loadHubConfig();
@@ -5977,22 +6027,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.24',
+        url: './gas/ashiato_main_gas.gs?v=8.4.25',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.24',
+        url: './gas/paircal_sync_gas.gs?v=8.4.25',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.24',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.25',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.24',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.25',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }
