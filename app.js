@@ -327,7 +327,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.19',
+      version: 'v8.4.20',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -349,7 +349,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.19',
+      version: 'v8.4.20',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -3715,11 +3715,20 @@
           setTimeout(() => { const el = document.getElementById('homeShopInput'); if (el) el.focus(); }, 80);
         } else if (act === 'add-recipe') {
           sendToFrame('recipe', { type: 'hub:recipe-action', action: 'open-register' }, true);
+        } else if (act === 'open-goshuin') {
+          window.open('https://rokiwo.github.io/goshuin-app/', '_blank', 'noopener');
         } else if (act === 'open-settings') {
           openSettingsModal();
         }
       });
     });
+
+    const goshuinBtn = document.getElementById('hubGoshuinBtn');
+    if (goshuinBtn) {
+      goshuinBtn.addEventListener('click', () => {
+        window.open('https://rokiwo.github.io/goshuin-app/', '_blank', 'noopener');
+      });
+    }
   }
 
   // =========================================================
@@ -5537,22 +5546,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.19',
+        url: './gas/ashiato_main_gas.gs?v=8.4.20',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.19',
+        url: './gas/paircal_sync_gas.gs?v=8.4.20',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.19',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.20',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.19',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.20',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }
