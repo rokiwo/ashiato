@@ -1931,7 +1931,7 @@ details.kf-details[open] summary::after {
         return;
       }
 
-      // Resolve linked bank account
+      // Resolve linked withdrawal source (bank OR reserve account)
       const bank =
         accounts.find(function (a) { return a.id === card.linkedBankAccountId; }) ||
         accounts.find(function (a) { return a.type === 'bank'; });
@@ -1941,6 +1941,14 @@ details.kf-details[open] summary::after {
         return;
       }
 
+      const isReserveSource = bank.type === 'reserve';
+      const fallbackBank = isReserveSource
+        ? (accounts.find(function (a) { return a.id === card.fallbackBankAccountId && a.type === 'bank'; }) ||
+           accounts.find(function (a) { return a.id === bank.linkedBankAccountId && a.type === 'bank'; }) ||
+           accounts.find(function (a) { return a.type === 'bank'; }) ||
+           null)
+        : null;
+
       const settledCycles = Array.isArray(card.settledCycles) ? card.settledCycles.slice() : [];
 
       targetGroups.forEach(function (grp) {
@@ -1948,6 +1956,16 @@ details.kf-details[open] summary::after {
 
         const cycleKey = grp.cycle.cycleKey;
         const txIdSet = new Set(grp.txIds);
+
+        // If this card pulls from a reserve, avoid double-deducting txs already spent directly from that same reserve
+        let alreadyFromThisReserve = 0;
+        if (isReserveSource) {
+          transactions.forEach(function (tx) {
+            if (txIdSet.has(tx.id) && tx.fromAccountId === bank.id) {
+              alreadyFromThisReserve += Number(tx.amount) || 0;
+            }
+          });
+        }
 
         // 1. Mark ONLY this closed cycle's transactions as settled
         transactions = transactions.map(function (tx) {
@@ -1960,8 +1978,30 @@ details.kf-details[open] summary::after {
           return tx;
         });
 
-        // 2. Deduct ONLY this closed cycle's amount from the linked bank account
-        bank.balance = (Number(bank.balance) || 0) - grp.amount;
+        // 2. Deduct ONLY this closed cycle's amount (reserve first + bank shortfall if reserve runs negative)
+        let reserveUsed = 0;
+        let bankShortfall = 0;
+        if (isReserveSource) {
+          const needToDeduct = Math.max(0, grp.amount - Math.max(0, alreadyFromThisReserve));
+          const curResBal = Number(bank.balance) || 0;
+          const usableReserve = Math.max(0, curResBal);
+          if (usableReserve >= needToDeduct) {
+            reserveUsed = needToDeduct;
+            bankShortfall = 0;
+            bank.balance = curResBal - reserveUsed;
+          } else if (fallbackBank) {
+            reserveUsed = usableReserve;
+            bankShortfall = needToDeduct - reserveUsed;
+            bank.balance = curResBal - reserveUsed;
+            fallbackBank.balance = (Number(fallbackBank.balance) || 0) - bankShortfall;
+          } else {
+            reserveUsed = needToDeduct;
+            bankShortfall = 0;
+            bank.balance = curResBal - reserveUsed;
+          }
+        } else {
+          bank.balance = (Number(bank.balance) || 0) - grp.amount;
+        }
 
         // 3. Record cycle key on card
         if (!settledCycles.includes(cycleKey)) {
@@ -1976,7 +2016,11 @@ details.kf-details[open] summary::after {
           : baseWithdrawalId;
         const withdrawalDate = manualCardId ? today : grp.cycle.paymentDate;
 
-        transactions.unshift({
+        const shortfallSuffix = (isReserveSource && bankShortfall > 0 && fallbackBank)
+          ? '・' + fallbackBank.name + '補填 ¥' + Math.round(bankShortfall).toLocaleString('ja-JP')
+          : '';
+
+        const withdrawalTx = {
           id: withdrawalTxId,
           type: 'transfer',
           date: withdrawalDate,
@@ -1989,11 +2033,22 @@ details.kf-details[open] summary::after {
             card.name +
             ' 引落（' +
             grp.cycle.closingDate.slice(5).replace('-', '/') +
-            '締め分' + (alreadyLogged ? '・追加' : '') + '）',
+            '締め分' + (alreadyLogged ? '・追加' : '') + shortfallSuffix + '）',
           source: manualCardId ? 'manual' : 'auto_card',
           cardCycleKey: cycleKey,
           createdAt: new Date().toISOString()
-        });
+        };
+        if (isReserveSource) {
+          withdrawalTx.isReserveFundedWithdrawal = true;
+          withdrawalTx.reserveAccountId = bank.id;
+          withdrawalTx.reserveAccountName = bank.name;
+          withdrawalTx.reserveUsedAmount = reserveUsed;
+          withdrawalTx.reserveCoveredTotal = Math.max(0, grp.amount - bankShortfall);
+          withdrawalTx.bankShortfallAmount = bankShortfall;
+          withdrawalTx.shortfallBankAccountId = (bankShortfall > 0 && fallbackBank) ? fallbackBank.id : '';
+          withdrawalTx.shortfallBankName = (bankShortfall > 0 && fallbackBank) ? fallbackBank.name : '';
+        }
+        transactions.unshift(withdrawalTx);
 
         const record = {
           id: 'settle-' + card.id + '-' + cycleKey + '-' + Date.now(),
@@ -2008,6 +2063,16 @@ details.kf-details[open] summary::after {
           mode: manualCardId ? 'manual' : 'auto',
           settledAt: new Date().toISOString()
         };
+        if (isReserveSource) {
+          record.isReserveFunded = true;
+          record.reserveAccountId = bank.id;
+          record.reserveAccountName = bank.name;
+          record.reserveUsedAmount = reserveUsed;
+          record.reserveCoveredTotal = Math.max(0, grp.amount - bankShortfall);
+          record.bankShortfallAmount = bankShortfall;
+          record.shortfallBankAccountId = (bankShortfall > 0 && fallbackBank) ? fallbackBank.id : '';
+          record.shortfallBankName = (bankShortfall > 0 && fallbackBank) ? fallbackBank.name : '';
+        }
         cardSettlements.unshift(record);
         newSettlements.push(record);
       });
@@ -6246,7 +6311,12 @@ details.kf-details[open] summary::after {
     const accounts = state.store.accounts || [];
     const cards = accounts.filter(function (a) { return a.type === 'credit_card'; });
     const today = CardBilling.todayYMD();
-    const settlements = (state.store.cardSettlements || []).slice(0, 10);
+    const allSettlements = state.store.cardSettlements || [];
+    const settlements = allSettlements.slice(0, 10);
+    const hasReserveCardOrHistory = cards.some(function (c) {
+      const src = getAccountById(c.linkedBankAccountId);
+      return src && src.type === 'reserve';
+    }) || allSettlements.some(function (st) { return st && (st.isReserveFunded || st.bankShortfallAmount > 0); });
 
     let html =
       '<div class="kf-flex-between">' +
@@ -6254,12 +6324,32 @@ details.kf-details[open] summary::after {
         '<button type="button" class="kf-btn kf-btn-primary kf-btn-sm" style="flex-shrink:0;" data-action="open-card-modal">＋ カード登録</button>' +
       '</div>';
 
+    if (hasReserveCardOrHistory) {
+      html +=
+        '<button type="button" class="kf-row" data-action="open-shortfall-report" style="background:linear-gradient(135deg,#FFF7ED,#FEF3C7);border-color:#FCD34D;">' +
+          '<div class="kf-row-left">' +
+            '<div class="kf-icon-box" style="background:#FFFFFF;border-color:#FDE68A;">📊</div>' +
+            '<div style="min-width:0;flex:1;">' +
+              '<div class="kf-row-title" style="color:#92400E;">積立引落・銀行補填レポート（1〜12月）</div>' +
+              '<div class="kf-row-sub" style="color:#B45309;">年間使用額とマイナス時の銀行補填額を確認 ›</div>' +
+            '</div>' +
+          '</div>' +
+        '</button>';
+    }
+
     if (cards.length === 0) {
       html += '<div class="kf-card"><div class="kf-empty">クレジットカードが登録されていません。「＋ カード登録」から追加してください。</div></div>';
     } else {
       cards.forEach(function (card) {
         const s = CardBilling.getCardSummary(card, state.store.transactions, today);
         const bank = getAccountById(card.linkedBankAccountId);
+        const isReserveSrc = Boolean(bank && bank.type === 'reserve');
+        const fallbackBank = isReserveSrc
+          ? (getAccountById(card.fallbackBankAccountId) ||
+             (bank && bank.linkedBankAccountId && getAccountById(bank.linkedBankAccountId) && getAccountById(bank.linkedBankAccountId).type === 'bank'
+               ? getAccountById(bank.linkedBankAccountId)
+               : accounts.find(function (a) { return a.type === 'bank'; })))
+          : null;
         const closeLabel = CardBilling.formatDayLabel(card.closingDay);
         const payOffsetLabel = CardBilling.formatOffsetLabel(card.paymentMonthOffset);
         const payLabel = CardBilling.formatDayLabel(card.paymentDay);
@@ -6270,7 +6360,10 @@ details.kf-details[open] summary::after {
               '<div>' +
                 '<div class="kf-sec-title" style="font-size:15.5px;">💳 ' + esc(card.name) + '</div>' +
                 '<div class="kf-cc-meta">' +
-                  '<span class="kf-badge kf-badge-emerald">🏦 ' + esc(bank ? bank.name : '引落口座未設定') + '</span>' +
+                  (isReserveSrc
+                    ? '<span class="kf-badge" style="background:#FEF3C7;color:#92400E;">🐖 ' + esc(bank.name) + 'から引落</span>' +
+                      (fallbackBank ? '<span class="kf-badge kf-badge-emerald">🏦 不足時: ' + esc(fallbackBank.name) + '補填</span>' : '')
+                    : '<span class="kf-badge kf-badge-emerald">🏦 ' + esc(bank ? bank.name : '引落口座未設定') + '</span>') +
                   '<span class="kf-badge kf-badge-slate">毎月' + esc(closeLabel) + '締め → ' + esc(payOffsetLabel + payLabel) + '引落</span>' +
                 '</div>' +
               '</div>' +
@@ -6306,16 +6399,20 @@ details.kf-details[open] summary::after {
           '<summary>📜 最近のカード引き落とし履歴（' + settlements.length + '件）</summary>' +
           '<div class="kf-list kf-mt-8">' +
             settlements.map(function (st) {
+              const sf = Number(st.bankShortfallAmount) || 0;
+              const sfText = sf > 0
+                ? '（うち ' + esc(st.shortfallBankName || '銀行') + '補填 ' + yen(sf) + '・' + (st.mode === 'auto' ? '自動' : '手動') + '）'
+                : '（' + (st.mode === 'auto' ? '自動' : '手動') + '）';
               return (
                 '<div class="kf-row kf-cc-history-row" style="cursor:default;">' +
                   '<div class="kf-row-left">' +
-                    '<div class="kf-icon-box">✅</div>' +
+                    '<div class="kf-icon-box">' + (sf > 0 ? '⚠️' : '✅') + '</div>' +
                     '<div style="min-width:0;flex:1;">' +
                       '<div class="kf-row-title">' + esc(st.cardName) + '（' + esc(st.closingDate.slice(5).replace('-', '/')) + '締め分）</div>' +
-                      '<div class="kf-row-sub">' + esc(st.paymentDate) + '・' + esc(st.bankName) + 'より引落（' + (st.mode === 'auto' ? '自動' : '手動') + '）</div>' +
+                      '<div class="kf-row-sub">' + esc(st.paymentDate) + '・' + esc(st.bankName) + 'より引落' + sfText + '</div>' +
                     '</div>' +
                   '</div>' +
-                  '<div class="kf-row-right"><div class="kf-row-amount num text-emerald">' + yen(st.amount) + '</div></div>' +
+                  '<div class="kf-row-right"><div class="kf-row-amount num ' + (sf > 0 ? 'text-orange' : 'text-emerald') + '">' + yen(st.amount) + '</div></div>' +
                 '</div>'
               );
             }).join('') +
@@ -6541,7 +6638,10 @@ details.kf-details[open] summary::after {
                 '<div class="kf-sec-title">🐖 その他の積立口座</div>' +
                 '<div class="kf-row-sub">合計：<strong class="num">' + yenMask(reserveTotal) + '</strong></div>' +
               '</div>' +
-              '<button type="button" class="kf-btn kf-btn-soft kf-btn-sm" data-action="open-account-modal" data-acctype="reserve">＋ 積立追加</button>' +
+              '<div class="kf-flex-gap" style="flex-shrink:0;">' +
+                '<button type="button" class="kf-btn kf-btn-soft kf-btn-sm" data-action="open-shortfall-report" style="background:#FFF7ED;color:#B45309;border-color:#FDE68A;">📊 補填レポート</button>' +
+                '<button type="button" class="kf-btn kf-btn-soft kf-btn-sm" data-action="open-account-modal" data-acctype="reserve">＋ 積立追加</button>' +
+              '</div>' +
             '</div>' +
             '<div class="kf-list">' +
               (reserves.length === 0
@@ -7137,6 +7237,9 @@ details.kf-details[open] summary::after {
     else if (m.type === 'card') {
       const existing = m.data && m.data.id ? getAccountById(m.data.id) : null;
       const banks = (state.store.accounts || []).filter(function (a) { return a.type === 'bank'; });
+      const reserves = (state.store.accounts || []).filter(function (a) {
+        return a.type === 'reserve' && a.id !== 'acc-res-nisa' && a.id !== 'acc-res-ideco';
+      });
       title = existing ? 'クレジットカード編集' : 'クレジットカードを登録';
       const presets = ['楽天カード', '三井住友カード', 'PayPayカード', 'イオンカード', 'dカード'];
 
@@ -7152,6 +7255,13 @@ details.kf-details[open] summary::after {
       const curOffset = existing && typeof existing.paymentMonthOffset === 'number' ? existing.paymentMonthOffset : 1;
       const curPay = existing ? existing.paymentDay : 27;
       const curBank = existing ? existing.linkedBankAccountId : (banks[0] ? banks[0].id : '');
+      const curLinkedObj = curBank ? getAccountById(curBank) : null;
+      const isCurReserve = Boolean(curLinkedObj && curLinkedObj.type === 'reserve');
+      const curLinkedResBank = isCurReserve && curLinkedObj.linkedBankAccountId ? getAccountById(curLinkedObj.linkedBankAccountId) : null;
+      const curFallbackBank =
+        (existing && existing.fallbackBankAccountId) ||
+        (curLinkedResBank && curLinkedResBank.type === 'bank' ? curLinkedResBank.id : '') ||
+        (banks[0] ? banks[0].id : '');
       const todayStr = CardBilling.todayYMD();
       const existingSummary = existing ? CardBilling.getCardSummary(existing, state.store.transactions, todayStr) : null;
       const closedCycleForEdit =
@@ -7201,14 +7311,40 @@ details.kf-details[open] summary::after {
             '<input type="text" id="kf-card-name" name="name" class="kf-input" required placeholder="例: 楽天カード" value="' + esc(existing ? existing.name : '') + '"/>' +
           '</div>' +
           '<div class="kf-field">' +
-            '<label>引き落とし口座（銀行口座）</label>' +
-            '<select name="linkedBankAccountId" class="kf-select">' +
-              (banks.length === 0
-                ? '<option value="">先に銀行口座を登録してください</option>'
-                : banks.map(function (b) {
-                    return '<option value="' + esc(b.id) + '" ' + (b.id === curBank ? 'selected' : '') + '>🏦 ' + esc(b.name) + '（残高 ' + yen(b.balance) + '）</option>';
-                  }).join('')) +
+            '<label>引き落とし元（銀行口座 または 積立口座）</label>' +
+            '<select id="kf-card-linked-select" name="linkedBankAccountId" class="kf-select">' +
+              (banks.length === 0 && reserves.length === 0
+                ? '<option value="">先に口座を登録してください</option>'
+                : (banks.length > 0
+                    ? '<optgroup label="🏦 銀行口座から引き落とす">' +
+                        banks.map(function (b) {
+                          return '<option value="' + esc(b.id) + '" ' + (b.id === curBank ? 'selected' : '') + '>🏦 ' + esc(b.name) + '（残高 ' + yen(b.balance) + '）</option>';
+                        }).join('') +
+                      '</optgroup>'
+                    : '') +
+                  (reserves.length > 0
+                    ? '<optgroup label="🐖 積立口座から引き落とす（不足時のみ銀行補填）">' +
+                        reserves.map(function (r) {
+                          return '<option value="' + esc(r.id) + '" data-is-reserve="1" ' + (r.id === curBank ? 'selected' : '') + '>🐖 ' + esc(r.name) + '（残高 ' + yen(r.balance) + '）</option>';
+                        }).join('') +
+                      '</optgroup>'
+                    : '')) +
             '</select>' +
+          '</div>' +
+          '<div id="kf-card-fallback-bank-wrap" style="background:#FFFBEB;border:1.5px solid #FDE68A;border-radius:12px;padding:11px 12px;margin-bottom:12px;' + (isCurReserve ? '' : 'display:none;') + '">' +
+            '<div class="kf-field" style="margin-bottom:6px;">' +
+              '<label style="color:#92400E;">積立不足（マイナス）時の補填元銀行口座</label>' +
+              '<select name="fallbackBankAccountId" class="kf-select">' +
+                (banks.length === 0
+                  ? '<option value="">銀行口座がありません</option>'
+                  : banks.map(function (b) {
+                      return '<option value="' + esc(b.id) + '" ' + (b.id === curFallbackBank ? 'selected' : '') + '>🏦 ' + esc(b.name) + '（残高 ' + yen(b.balance) + '）</option>';
+                    }).join('')) +
+              '</select>' +
+            '</div>' +
+            '<div class="kf-row-sub" style="white-space:normal;line-height:1.45;color:#92400E;">' +
+              '💡 引落日にまずこの積立から差し引き、銀行口座は減らしません（積立分は銀行から引落済みの前提のため、この積立の「積立時に銀行から差し引く」設定を自動でONにします）。積立残高が足りない場合だけ、不足分を上の銀行口座から自動補填し、1〜12月の補填レポートへ記録します。' +
+            '</div>' +
           '</div>' +
           '<div class="kf-grid-2">' +
             '<div class="kf-field">' +
@@ -7726,6 +7862,234 @@ details.kf-details[open] summary::after {
                         '<span class="num">' + yen(c.amount) + ' <span style="font-size:11px;color:var(--text-muted);font-weight:700;">(' + sharePct + '%)</span></span>' +
                       '</div>' +
                       '<div class="kf-progress-track"><div class="kf-progress-fill" style="width:' + barPct + '%;background:var(--orange);"></div></div>' +
+                    '</div>'
+                  );
+                }).join('')) +
+          '</div>' +
+        '</details>';
+    }
+
+    else if (m.type === 'reserve-shortfall-report') {
+      const todayStr = CardBilling.todayYMD();
+      const curYear = Number(todayStr.slice(0, 4)) || 2026;
+      const selY = Number(state.shortfallYear || state.selectedYear || curYear);
+      const selCardId = String(state.shortfallCardId || '');
+      const allAccounts = state.store.accounts || [];
+      const allTxs = state.store.transactions || [];
+      const allSettlements = state.store.cardSettlements || [];
+
+      const reserveLinkedCards = allAccounts.filter(function (a) {
+        if (a.type !== 'credit_card') return false;
+        const src = getAccountById(a.linkedBankAccountId);
+        return Boolean(src && src.type === 'reserve');
+      });
+      const reserveCardIdSet = new Set(reserveLinkedCards.map(function (c) { return c.id; }));
+
+      // Collect all reserve-funded settlements (including historical ones)
+      const reserveSettlements = allSettlements.filter(function (st) {
+        if (!st) return false;
+        return Boolean(st.isReserveFunded || st.reserveAccountId || Number(st.bankShortfallAmount) > 0 || reserveCardIdSet.has(st.cardId));
+      });
+
+      // Build selectable cards list (currently reserve-linked + any with reserve settlement history)
+      const cardChoiceMap = {};
+      reserveLinkedCards.forEach(function (c) { cardChoiceMap[c.id] = c.name; });
+      reserveSettlements.forEach(function (st) {
+        if (st.cardId && !cardChoiceMap[st.cardId]) cardChoiceMap[st.cardId] = st.cardName || 'カード';
+      });
+      const cardChoices = Object.keys(cardChoiceMap).map(function (cid) {
+        return { id: cid, name: cardChoiceMap[cid] };
+      });
+
+      // Collect selectable years
+      const yearSet = new Set([curYear, selY]);
+      reserveSettlements.forEach(function (st) {
+        const y = Number(String(st.paymentDate || st.closingDate || '').slice(0, 4));
+        if (y >= 2020 && y <= 2100) yearSet.add(y);
+      });
+      allTxs.forEach(function (tx) {
+        if (tx && tx.date && (reserveCardIdSet.has(tx.fromAccountId) || reserveCardIdSet.has(tx.linkedBankAccountId))) {
+          const y = Number(String(tx.date).slice(0, 4));
+          if (y >= 2020 && y <= 2100) yearSet.add(y);
+        }
+      });
+      const years = Array.from(yearSet).sort(function (a, b) { return b - a; });
+
+      // Aggregate 1..12 months for selected year & card filter
+      const months = [];
+      for (let mo = 1; mo <= 12; mo++) {
+        months.push({
+          month: mo,
+          monthKey: selY + '-' + String(mo).padStart(2, '0'),
+          settledTotal: 0,
+          reserveCovered: 0,
+          bankShortfall: 0,
+          pendingSpend: 0,
+          count: 0
+        });
+      }
+
+      const yearShortfallEntries = [];
+      reserveSettlements.forEach(function (st) {
+        if (selCardId && st.cardId !== selCardId) return;
+        const dStr = String(st.paymentDate || st.closingDate || '');
+        if (!dStr.startsWith(selY + '-')) return;
+        const mIdx = Number(dStr.slice(5, 7)) - 1;
+        if (mIdx < 0 || mIdx > 11) return;
+        const amt = Number(st.amount) || 0;
+        const sf = Number(st.bankShortfallAmount) || 0;
+        const cov = (typeof st.reserveCoveredTotal === 'number')
+          ? st.reserveCoveredTotal
+          : Math.max(0, amt - sf);
+        months[mIdx].settledTotal += amt;
+        months[mIdx].reserveCovered += cov;
+        months[mIdx].bankShortfall += sf;
+        months[mIdx].count += 1;
+        if (sf > 0) {
+          yearShortfallEntries.push({
+            date: dStr,
+            cardName: st.cardName || 'カード',
+            closingDate: st.closingDate || '',
+            reserveName: st.reserveAccountName || st.bankName || '積立口座',
+            bankName: st.shortfallBankName || '銀行口座',
+            totalAmount: amt,
+            reserveCovered: cov,
+            shortfallAmount: sf,
+            mode: st.mode
+          });
+        }
+      });
+
+      // Also track unsettled card usage dated in selY on reserve-linked cards
+      allTxs.forEach(function (tx) {
+        if (!tx || tx.settledCycleKey || tx.reserveAllocation === true) return;
+        if (!tx.date || !String(tx.date).startsWith(selY + '-')) return;
+        const amt = Number(tx.amount) || 0;
+        if (amt === 0) return;
+        let hitCardId = '';
+        if ((tx.type === 'expense' || tx.type === 'transfer') && reserveCardIdSet.has(tx.fromAccountId)) {
+          hitCardId = tx.fromAccountId;
+        } else if (tx.type === 'expense' && reserveCardIdSet.has(tx.linkedBankAccountId)) {
+          hitCardId = tx.linkedBankAccountId;
+        }
+        if (!hitCardId) return;
+        if (selCardId && hitCardId !== selCardId) return;
+        const mIdx = Number(String(tx.date).slice(5, 7)) - 1;
+        if (mIdx >= 0 && mIdx <= 11) {
+          months[mIdx].pendingSpend += amt;
+        }
+      });
+
+      let annualSettled = 0;
+      let annualReserveCovered = 0;
+      let annualBankShortfall = 0;
+      let annualPending = 0;
+      months.forEach(function (mObj) {
+        annualSettled += mObj.settledTotal;
+        annualReserveCovered += mObj.reserveCovered;
+        annualBankShortfall += mObj.bankShortfall;
+        annualPending += mObj.pendingSpend;
+      });
+      const annualTotalUsage = annualSettled + annualPending;
+
+      title = '📊 積立引落・補填レポート';
+      content =
+        '<div class="kf-grid-2" style="margin-bottom:12px;">' +
+          '<div class="kf-field" style="margin:0;">' +
+            '<label for="kf-shortfall-year-sel">集計年（1月〜12月）</label>' +
+            '<select id="kf-shortfall-year-sel" class="kf-select">' +
+              years.map(function (y) {
+                return '<option value="' + y + '" ' + (y === selY ? 'selected' : '') + '>' + y + '年（1〜12月）</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+          '<div class="kf-field" style="margin:0;">' +
+            '<label for="kf-shortfall-card-sel">対象カード</label>' +
+            '<select id="kf-shortfall-card-sel" class="kf-select">' +
+              '<option value="" ' + (!selCardId ? 'selected' : '') + '>すべて（積立連動）</option>' +
+              cardChoices.map(function (c) {
+                return '<option value="' + esc(c.id) + '" ' + (c.id === selCardId ? 'selected' : '') + '>💳 ' + esc(c.name) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="kf-card-hero" style="margin-bottom:14px;padding:16px;">' +
+          '<div style="font-size:11.5px;font-weight:700;opacity:0.85;">' + selY + '年 年間使用額合計（1月〜12月）</div>' +
+          '<div class="num" style="font-size:28px;font-weight:900;line-height:1.2;margin-top:4px;color:#FFFFFF;">' +
+            yen(annualTotalUsage) +
+          '</div>' +
+          '<div class="kf-grid-2 kf-mt-12" style="gap:8px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.14);">' +
+            '<div style="min-width:0;">' +
+              '<div style="font-size:11px;opacity:0.78;">積立から充当（引落済）</div>' +
+              '<div class="num" style="font-size:15px;font-weight:900;color:#6EE7B7;">' + yen(annualReserveCovered) + '</div>' +
+            '</div>' +
+            '<div style="min-width:0;">' +
+              '<div style="font-size:11px;opacity:0.78;">銀行からの補填合計</div>' +
+              '<div class="num" style="font-size:15px;font-weight:900;color:' + (annualBankShortfall > 0 ? '#FDA4AF' : '#6EE7B7') + ';">' + yen(annualBankShortfall) + '</div>' +
+            '</div>' +
+            '<div style="min-width:0;">' +
+              '<div style="font-size:11px;opacity:0.78;">引落済みの合計</div>' +
+              '<div class="num" style="font-size:13.5px;font-weight:800;color:#FDE68A;">' + yen(annualSettled) + '</div>' +
+            '</div>' +
+            '<div style="min-width:0;">' +
+              '<div style="font-size:11px;opacity:0.78;">未引落の利用額</div>' +
+              '<div class="num" style="font-size:13.5px;font-weight:800;color:#BAE6FD;">' + yen(annualPending) + '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div style="font-size:11px;opacity:0.78;margin-top:8px;">' +
+            '※ カードの引き落とし元を積立口座に設定しているカードが対象です。マイナス補填が起きた月もひと目で確認できます。' +
+          '</div>' +
+        '</div>' +
+
+        '<div style="font-size:13px;font-weight:900;color:var(--navy);margin-bottom:8px;">月別の使用額 ＆ 銀行補填（1月〜12月）</div>' +
+        '<div class="kf-list" style="margin-bottom:14px;">' +
+          months.map(function (mo) {
+            const monthTotal = mo.settledTotal + mo.pendingSpend;
+            const hasAny = monthTotal > 0 || mo.bankShortfall > 0;
+            const parts = [];
+            if (mo.reserveCovered > 0) parts.push('積立 ' + yen(mo.reserveCovered));
+            if (mo.bankShortfall > 0) parts.push('銀行補填 ' + yen(mo.bankShortfall));
+            if (mo.pendingSpend > 0) parts.push('未引落 ' + yen(mo.pendingSpend));
+            if (parts.length === 0) parts.push('利用なし');
+            return (
+              '<div class="kf-row kf-cc-history-row" style="cursor:default;padding:10px 12px;' +
+                (mo.bankShortfall > 0 ? 'background:#FFF1F2;border-color:#FECDD3;' : (!hasAny ? 'opacity:0.65;' : '')) + '">' +
+                '<div class="kf-row-left" style="gap:8px;">' +
+                  '<div class="num" style="font-size:13.5px;font-weight:900;color:var(--navy);min-width:34px;flex:0 0 auto;">' + mo.month + '月</div>' +
+                  '<div style="min-width:0;flex:1;">' +
+                    '<div class="kf-row-sub num" style="font-size:11.5px;color:' + (mo.bankShortfall > 0 ? '#BE123C' : 'var(--text-sub)') + ';font-weight:' + (mo.bankShortfall > 0 ? '800' : '600') + ';">' +
+                      esc(parts.join(' ／ ')) +
+                    '</div>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="kf-row-right">' +
+                  '<div class="kf-row-amount num" style="font-size:14px;color:' + (mo.bankShortfall > 0 ? 'var(--rose)' : (hasAny ? 'var(--navy)' : 'var(--text-muted)')) + ';">' + yen(monthTotal) + '</div>' +
+                  (mo.bankShortfall > 0
+                    ? '<div class="kf-row-sub num" style="color:var(--rose);font-weight:800;font-size:10.5px;">⚠️ 補填 ' + yen(mo.bankShortfall) + '</div>'
+                    : '') +
+                '</div>' +
+              '</div>'
+            );
+          }).join('') +
+        '</div>' +
+
+        '<details class="kf-details"' + (yearShortfallEntries.length > 0 ? ' open' : '') + '>' +
+          '<summary>⚠️ ' + selY + '年の銀行補填の内訳（' + yearShortfallEntries.length + '件）</summary>' +
+          '<div class="kf-list kf-mt-8">' +
+            (yearShortfallEntries.length === 0
+              ? '<div class="kf-empty">' + selY + '年は積立不足による銀行補填はありません ✨</div>'
+              : yearShortfallEntries.map(function (ent) {
+                  return (
+                    '<div class="kf-row kf-cc-history-row" style="cursor:default;background:#FFFBEB;border-color:#FDE68A;">' +
+                      '<div class="kf-row-left">' +
+                        '<div class="kf-icon-box" style="background:#FFFFFF;border-color:#FDE68A;">⚠️</div>' +
+                        '<div style="min-width:0;flex:1;">' +
+                          '<div class="kf-row-title">' + esc(ent.cardName) + '（' + esc(ent.date) + '）</div>' +
+                          '<div class="kf-row-sub">' + esc(ent.reserveName) + ' ' + yen(ent.reserveCovered) + ' ＋ ' + esc(ent.bankName) + 'から補填 ' + yen(ent.shortfallAmount) + '（計 ' + yen(ent.totalAmount) + '）</div>' +
+                        '</div>' +
+                      '</div>' +
+                      '<div class="kf-row-right"><div class="kf-row-amount num text-rose">-' + yen(ent.shortfallAmount) + '</div></div>' +
                     '</div>'
                   );
                 }).join('')) +
@@ -8290,6 +8654,32 @@ details.kf-details[open] summary::after {
       };
     }
 
+    const sfYearSel = document.getElementById('kf-shortfall-year-sel');
+    if (sfYearSel) {
+      sfYearSel.onchange = function (e) {
+        state.shortfallYear = Number(e.target.value) || Number(CardBilling.todayYMD().slice(0, 4));
+        render();
+      };
+    }
+
+    const sfCardSel = document.getElementById('kf-shortfall-card-sel');
+    if (sfCardSel) {
+      sfCardSel.onchange = function (e) {
+        state.shortfallCardId = String(e.target.value || '');
+        render();
+      };
+    }
+
+    const cardLinkedSel = document.getElementById('kf-card-linked-select');
+    if (cardLinkedSel) {
+      cardLinkedSel.onchange = function () {
+        const opt = cardLinkedSel.options[cardLinkedSel.selectedIndex];
+        const isRes = Boolean(opt && opt.getAttribute('data-is-reserve') === '1');
+        const wrap = document.getElementById('kf-card-fallback-bank-wrap');
+        if (wrap) wrap.style.display = isRes ? '' : 'none';
+      };
+    }
+
     const accBalInput = document.getElementById('kf-acc-balance');
     if (accBalInput) {
       accBalInput.oninput = function () {
@@ -8556,6 +8946,13 @@ details.kf-details[open] summary::after {
       state.modal = { type: 'annual-summary' };
       pushNavState();
       render();
+    } else if (action === 'open-shortfall-report') {
+      const yr = Number(String(state.selectedMonth || '').slice(0, 4)) || Number(CardBilling.todayYMD().slice(0, 4));
+      state.shortfallYear = yr;
+      state.shortfallCardId = btn.getAttribute('data-cardid') || '';
+      state.modal = { type: 'reserve-shortfall-report' };
+      pushNavState();
+      render();
     } else if (action === 'jump-month') {
       const mKey = btn.getAttribute('data-month');
       if (mKey) {
@@ -8706,17 +9103,29 @@ details.kf-details[open] summary::after {
         return;
       }
       const bank = getAccountById(card.linkedBankAccountId);
+      const isResSrc = Boolean(bank && bank.type === 'reserve');
+      const fbBank = isResSrc
+        ? (getAccountById(card.fallbackBankAccountId) ||
+           (bank && bank.linkedBankAccountId && getAccountById(bank.linkedBankAccountId) && getAccountById(bank.linkedBankAccountId).type === 'bank'
+             ? getAccountById(bank.linkedBankAccountId)
+             : (state.store.accounts || []).find(function (a) { return a.type === 'bank'; })))
+        : null;
       const ok = window.confirm(
         card.name + ' の締め日までの確定分 ' + yen(s.closedTotalAmount) + ' を\n' +
         (bank ? bank.name : '銀行口座') + ' から引き落とし、確定分のみリセットしますか？\n' +
+        (isResSrc && fbBank ? '（※積立残高が不足する場合は不足分だけ ' + fbBank.name + ' から補填します）\n' : '') +
         '（※締め日以降の利用額 ' + yen(s.postClosingAmount) + ' は残ります）'
       );
       if (!ok) return;
       const res = CardBilling.processCardWithdrawals(state.store, CardBilling.todayYMD(), { manualCardId: cardId });
       if (res.settlements.length > 0) {
-        commitStore(res.store, '💳 ' + card.name + ' の確定分 ' + yen(s.closedTotalAmount) + ' を引き落としました');
+        const totSf = res.settlements.reduce(function (sum, st) { return sum + (Number(st.bankShortfallAmount) || 0); }, 0);
+        const toastMsg = totSf > 0
+          ? '💳 ' + card.name + ' 確定分 ' + yen(s.closedTotalAmount) + ' を引落（不足分 ' + yen(totSf) + ' を銀行補填）'
+          : '💳 ' + card.name + ' の確定分 ' + yen(s.closedTotalAmount) + ' を引き落としました';
+        commitStore(res.store, toastMsg);
       } else {
-        showToast('引き落とし対象の銀行口座が見つかりません');
+        showToast('引き落とし対象の口座が見つかりません');
       }
     } else if (action === 'delete-account') {
       const id = btn.getAttribute('data-id');
@@ -8729,7 +9138,13 @@ details.kf-details[open] summary::after {
       const cleanedAccounts = remaining.map(function (a) {
         let nextAcc = a;
         if (nextAcc.linkedBankAccountId === id) {
-          nextAcc = Object.assign({}, nextAcc, { linkedBankAccountId: a.type === 'credit_card' ? fallbackBankId : '' });
+          nextAcc = Object.assign({}, nextAcc, {
+            linkedBankAccountId: a.type === 'credit_card' ? fallbackBankId : '',
+            fallbackBankAccountId: a.type === 'credit_card' ? '' : nextAcc.fallbackBankAccountId
+          });
+        }
+        if (nextAcc.fallbackBankAccountId === id) {
+          nextAcc = Object.assign({}, nextAcc, { fallbackBankAccountId: fallbackBankId });
         }
         if (nextAcc.chargeSourceAccountId === id) {
           nextAcc = Object.assign({}, nextAcc, { chargeSourceAccountId: '' });
@@ -8792,8 +9207,24 @@ details.kf-details[open] summary::after {
       if (tx.type === 'transfer' && tx.cardCycleKey && tx.toAccountId) {
         const cardId = tx.toAccountId;
         const cycleKey = tx.cardCycleKey;
-        // Refund bank balance
-        nextAccounts = StoreAPI.applyTransactionToAccounts(nextAccounts, tx, -1);
+        if (tx.isReserveFundedWithdrawal || typeof tx.reserveUsedAmount === 'number' || typeof tx.bankShortfallAmount === 'number') {
+          const resRefund = Number(tx.reserveUsedAmount) || 0;
+          const sfRefund = Number(tx.bankShortfallAmount) || 0;
+          const resId = tx.reserveAccountId || tx.fromAccountId;
+          const sfBankId = tx.shortfallBankAccountId || '';
+          nextAccounts = nextAccounts.map(function (a) {
+            if (resId && a.id === resId && resRefund !== 0) {
+              return Object.assign({}, a, { balance: (Number(a.balance) || 0) + resRefund });
+            }
+            if (sfBankId && a.id === sfBankId && sfRefund !== 0) {
+              return Object.assign({}, a, { balance: (Number(a.balance) || 0) + sfRefund });
+            }
+            return a;
+          });
+        } else {
+          // Refund bank balance (classic bank-funded card withdrawal)
+          nextAccounts = StoreAPI.applyTransactionToAccounts(nextAccounts, tx, -1);
+        }
         // Unmark settledCycleKey on all card txs belonging to this cycle
         nextTxs = nextTxs.map(function (t) {
           if (t.settledCycleKey === cycleKey && (t.fromAccountId === cardId || t.linkedBankAccountId === cardId)) {
@@ -8815,14 +9246,14 @@ details.kf-details[open] summary::after {
           return !(s.cardId === cardId && s.closingDate === cycleKey);
         });
       } else if (tx.settledCycleKey) {
-        // Case 2: Deleting an ALREADY-SETTLED card expense -> reverse reserve (if any) AND refund card's linked bank!
+        // Case 2: Deleting an ALREADY-SETTLED card expense -> reverse reserve (if any) AND refund card's linked source!
         const cardId = (getAccountById(tx.fromAccountId) && getAccountById(tx.fromAccountId).type === 'credit_card')
           ? tx.fromAccountId
           : (tx.linkedBankAccountId && getAccountById(tx.linkedBankAccountId) && getAccountById(tx.linkedBankAccountId).type === 'credit_card' ? tx.linkedBankAccountId : '');
         const cardObj = cardId ? nextAccounts.find(function (a) { return a.id === cardId; }) : null;
         const linkedBankId = cardObj ? cardObj.linkedBankAccountId : '';
         nextAccounts = StoreAPI.applyTransactionToAccounts(nextAccounts, tx, -1);
-        if (linkedBankId) {
+        if (linkedBankId && tx.fromAccountId !== linkedBankId) {
           const refundAmt = Number(tx.amount) || 0;
           nextAccounts = nextAccounts.map(function (a) {
             return a.id === linkedBankId ? Object.assign({}, a, { balance: (Number(a.balance) || 0) + refundAmt }) : a;
@@ -9284,6 +9715,7 @@ details.kf-details[open] summary::after {
       const id = String(fd.get('id') || '');
       const name = String(fd.get('name') || '').trim();
       const linkedBankAccountId = String(fd.get('linkedBankAccountId') || '');
+      const fallbackBankAccountIdRaw = String(fd.get('fallbackBankAccountId') || '');
       const closingDay = Number(fd.get('closingDay')) || 31;
       const paymentMonthOffset = Number(fd.get('paymentMonthOffset'));
       const paymentDay = Number(fd.get('paymentDay')) || 27;
@@ -9294,12 +9726,17 @@ details.kf-details[open] summary::after {
       let nextTxs = state.store.transactions.slice();
       let cardObj;
 
+      const linkedTargetObj = nextAccounts.find(function (a) { return a.id === linkedBankAccountId; });
+      const isReserveWithdrawal = Boolean(linkedTargetObj && linkedTargetObj.type === 'reserve');
+      const fallbackBankAccountId = isReserveWithdrawal ? fallbackBankAccountIdRaw : '';
+
       if (id) {
         nextAccounts = nextAccounts.map(function (a) {
           if (a.id !== id) return a;
           cardObj = Object.assign({}, a, {
             name: name,
             linkedBankAccountId: linkedBankAccountId,
+            fallbackBankAccountId: fallbackBankAccountId,
             closingDay: closingDay,
             paymentMonthOffset: isNaN(paymentMonthOffset) ? 1 : paymentMonthOffset,
             paymentDay: paymentDay
@@ -9388,6 +9825,7 @@ details.kf-details[open] summary::after {
           icon: '💳',
           balance: 0,
           linkedBankAccountId: linkedBankAccountId,
+          fallbackBankAccountId: fallbackBankAccountId,
           closingDay: closingDay,
           paymentMonthOffset: isNaN(paymentMonthOffset) ? 1 : paymentMonthOffset,
           paymentDay: paymentDay,
@@ -9433,10 +9871,27 @@ details.kf-details[open] summary::after {
         }
       }
 
+      // 引き落とし元を「積立口座」に設定した場合だけ、その積立口座の「積立時に銀行から差し引く」を自動でONにする
+      let autoEnabledDeduct = false;
+      if (isReserveWithdrawal) {
+        nextAccounts = nextAccounts.map(function (a) {
+          if (a.id === linkedBankAccountId && a.type === 'reserve' && a.deductBankOnDeposit !== true) {
+            autoEnabledDeduct = true;
+            return Object.assign({}, a, { deductBankOnDeposit: true });
+          }
+          return a;
+        });
+      }
+
       let nextStore = Object.assign({}, state.store, { accounts: nextAccounts, transactions: nextTxs });
       const res = CardBilling.processCardWithdrawals(nextStore, today);
       state.modal = null;
-      commitStore(res.store, '💳 「' + name + '」を保存しました');
+      commitStore(
+        res.store,
+        autoEnabledDeduct
+          ? '💳 「' + name + '」を保存（' + linkedTargetObj.name + 'の積立時銀行引落をONにしました）'
+          : '💳 「' + name + '」を保存しました'
+      );
     }
 
     else if (formId === 'kf-modal-friday-form') {
