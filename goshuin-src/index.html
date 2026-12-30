@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./pwa-192x192.png" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#1a1a1a" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="御朱印めぐり" />
+    <title>御朱印めぐり｜神社仏閣マップ＆御朱印帳</title>
+    <script>
+      // iPhone(iOS) / Android を初回描画前に判定して専用UI・安全余白を適用 ＋ 自動キャッシュ更新
+      (function () {
+        try {
+          var ua = navigator.userAgent || '';
+          var isIOS =
+            /iPad|iPhone|iPod/i.test(ua) ||
+            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+          var isAndroid = /Android/i.test(ua);
+          var isStandalone =
+            (window.matchMedia &&
+              (window.matchMedia('(display-mode: standalone)').matches ||
+                window.matchMedia('(display-mode: fullscreen)').matches)) ||
+            window.navigator.standalone === true;
+          document.documentElement.dataset.platform = isIOS
+            ? 'ios'
+            : isAndroid
+            ? 'android'
+            : 'desktop';
+          document.documentElement.dataset.standalone = isStandalone ? 'true' : 'false';
+          document.documentElement.dataset.embedded =
+            window.self !== window.top ? 'true' : 'false';
+        } catch (e) {}
+      })();
+
+      (function () {
+        var APP_BUILD_VERSION = 'v9.0.0';
+        try {
+          localStorage.setItem('goshuin_app_build_ver', APP_BUILD_VERSION);
+          // 旧・単独公開(/goshuin-app/)のServiceWorkerだけ残っていれば静かに整理（あしあと本体のSW・キャッシュには触れない）
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+              for (var i = 0; i < regs.length; i++) {
+                var scope = (regs[i] && regs[i].scope) || '';
+                if (scope.indexOf('/goshuin-app/') !== -1) {
+                  regs[i].unregister();
+                }
+              }
+            }).catch(function () {});
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <!-- 和風フォント (Noto Serif JP / Noto Sans JP) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Noto+Serif+JP:wght@500;700;900&display=swap" rel="stylesheet">
+  </head>
+  <body class="bg-sumi text-sumi antialiased selection:bg-shuiro selection:text-white overflow-hidden">
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
