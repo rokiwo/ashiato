@@ -644,6 +644,11 @@ html.is-ios .kf-shell.kf-hub-embed.kf-hub-input .kf-main {
   flex: 1;
 }
 
+.kf-row-left > div:not(.kf-icon-box) {
+  min-width: 0;
+  flex: 1;
+}
+
 .kf-icon-box {
   width: 38px;
   height: 38px;
@@ -681,6 +686,19 @@ html.is-ios .kf-shell.kf-hub-embed.kf-hub-input .kf-main {
 .kf-row-amount {
   font-size: 15px;
   font-weight: 900;
+  white-space: nowrap;
+}
+
+.kf-cc-history-row .kf-row-title {
+  white-space: normal;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.kf-cc-history-row .kf-row-sub {
+  white-space: normal;
+  line-height: 1.35;
+  margin-top: 2px;
 }
 
 /* Credit Card Showcase Card */
@@ -704,6 +722,16 @@ html.is-ios .kf-shell.kf-hub-embed.kf-hub-input .kf-main {
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+}
+
+.kf-cc-head > div:first-child {
+  min-width: 0;
+  flex: 1;
+}
+
+.kf-cc-head > .kf-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .kf-cc-meta {
@@ -6279,10 +6307,10 @@ details.kf-details[open] summary::after {
           '<div class="kf-list kf-mt-8">' +
             settlements.map(function (st) {
               return (
-                '<div class="kf-row" style="cursor:default;">' +
+                '<div class="kf-row kf-cc-history-row" style="cursor:default;">' +
                   '<div class="kf-row-left">' +
                     '<div class="kf-icon-box">✅</div>' +
-                    '<div>' +
+                    '<div style="min-width:0;flex:1;">' +
                       '<div class="kf-row-title">' + esc(st.cardName) + '（' + esc(st.closingDate.slice(5).replace('-', '/')) + '締め分）</div>' +
                       '<div class="kf-row-sub">' + esc(st.paymentDate) + '・' + esc(st.bankName) + 'より引落（' + (st.mode === 'auto' ? '自動' : '手動') + '）</div>' +
                     '</div>' +
