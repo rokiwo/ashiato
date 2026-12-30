@@ -336,8 +336,15 @@ html.is-ios .kf-shell.kf-hub-embed.kf-hub-input .kf-main {
   color: rgba(255, 255, 255, 0.72);
   font-weight: 600;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
+  gap: 8px;
+}
+
+.kf-hero-label > span {
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.45;
 }
 
 .kf-hero-amount-row {
@@ -450,6 +457,8 @@ html.is-ios .kf-shell.kf-hub-embed.kf-hub-input .kf-main {
   padding: 4px 6px;
   border-radius: 8px;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .kf-link-btn:active {
