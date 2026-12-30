@@ -329,7 +329,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.30',
+      version: 'v8.4.31',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -352,7 +352,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.30',
+      version: 'v8.4.31',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -2247,16 +2247,19 @@
     }
 
     if (doneSummary) doneSummary.textContent = `完了済み（${done.length}件）`;
+    const clearDoneTaskBtn = document.getElementById('homeTaskClearDoneBtn');
+    if (clearDoneTaskBtn) clearDoneTaskBtn.hidden = done.length === 0;
     if (doneEl) {
       if (done.length === 0) {
         doneEl.innerHTML = '<div class="dash-muted" style="padding:6px 2px;">完了済みのタスクはありません</div>';
       } else {
-        doneEl.innerHTML = done.slice(0, 20).map((t) => `
+        doneEl.innerHTML = done.slice(0, 30).map((t) => `
           <div class="hub-check-row" data-task-id="${escapeHtml(t.id)}">
             <button type="button" class="hub-check-box checked" data-task-toggle="0" aria-label="未完了に戻す">✓</button>
             <div class="hub-check-body">
               <div class="hub-check-title">${escapeHtml(t.title || 'タスク')}</div>
             </div>
+            <button type="button" class="hub-check-del" data-task-del="1" title="削除" aria-label="削除">✕</button>
           </div>
         `).join('');
       }
@@ -3327,6 +3330,33 @@
     await refreshCalendarCard(false);
     notifyPaircalStoreChanged(true);
     showToast('タスクを削除しました');
+  }
+
+  async function handleHomeClearAllDoneTasks() {
+    const cfg = loadHubConfig();
+    const myPid = getActivePartnerId(cfg);
+    const pStore = await loadPaircalStore(true);
+    if (!pStore || !pStore.events) return;
+    const targets = Object.values(pStore.events).filter((ev) => (
+      ev && !ev.deletedAt && ev.isTask && !isShoppingEvent(ev) && !!ev.isCompleted && isEventVisibleToPartner(ev, myPid)
+    ));
+    if (targets.length === 0) {
+      showToast('完了済みのタスクはありません');
+      return;
+    }
+    const ok = await showHubConfirm(`完了済みの自分のタスク ${targets.length} 件をすべて削除しますか？`, 'すべて削除');
+    if (!ok) return;
+    const nowIso = new Date().toISOString();
+    targets.forEach((ev) => {
+      ev.deletedAt = nowIso;
+      ev.googleTaskSynced = false;
+      ev.googleTaskSyncedBy = undefined;
+      ev.updatedAt = nowIso;
+    });
+    await savePaircalStore(pStore);
+    await refreshCalendarCard(false);
+    notifyPaircalStoreChanged(true);
+    showToast(`🗑️ 完了済みのタスク ${targets.length} 件を削除しました`);
   }
 
   // =========================================================
@@ -5556,6 +5586,13 @@
       });
     });
 
+    const homeTaskClearDoneBtn = document.getElementById('homeTaskClearDoneBtn');
+    if (homeTaskClearDoneBtn) {
+      homeTaskClearDoneBtn.addEventListener('click', () => {
+        void handleHomeClearAllDoneTasks();
+      });
+    }
+
     // ホーム：ペアカレ共有買い物リスト操作
     const homeShopOpenPaircalBtn = document.getElementById('homeShopOpenPaircalBtn');
     if (homeShopOpenPaircalBtn) homeShopOpenPaircalBtn.addEventListener('click', () => sendToFrame('paircal', { type: 'hub:paircal-action', action: 'open-shopping' }, true));
@@ -6415,22 +6452,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.30',
+        url: './gas/ashiato_main_gas.gs?v=8.4.31',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.30',
+        url: './gas/paircal_sync_gas.gs?v=8.4.31',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.30',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.31',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.30',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.31',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }
