@@ -25,7 +25,8 @@ const SHEET_NAMES = {
   RECIPE_EXT: 'レシピ拡張',
   RECEIPT_QUEUE: 'レシート確認待ち',
   KAKEIBO_LEDGER: '家計簿連携明細',
-  MEAL_LOGS: '料理記録'
+  MEAL_LOGS: '料理記録',
+  PRICE_MEMO: '価格メモ'
 };
 
 // ステータス定数（あり／なし の2択のみ）
@@ -3596,6 +3597,13 @@ function analyzeReceiptsBatch_(rawImages, rawOwner) {
     '・下記の【未完了ToDo一覧】とレシートの購入品目を照合し、表記ゆれを吸収して一致したタスクIDを列挙すること（例: ToDo「牛乳」⇔レシート「おいしい牛乳1000ml」）。',
     '・購入品目と関係ないタスクは絶対に含めないこと。',
     '',
+    '【価格・底値メモ (priceItems) のルール】',
+    '・購入した主要商品（食品・飲料・日用品など、レジ袋や値引き行単体は除く）について、金額が読み取れるものを列挙する。',
+    '・name: 表記ゆれを吸収した統一品名（例: 「明治おいしい牛乳 1000ml」「トップバリュ牛乳 1L」→どちらも「牛乳」、「国産豚こま切れ 320g」→「豚こま肉」）。既存食材マスタに該当する食材はそのマスタ名に揃える。',
+    '・receiptText: レシート上の実際の商品名表記（例: 「明治おいしい牛乳 1000ml」）。',
+    '・price: その商品の支払金額（整数・円。値引き直後なら値引き後額）。読み取れない場合は0。',
+    '・unitAmount / unitType: レシートにグラム数や個数・容量が明記されている場合のみ数値と単位を入れる（例: 320g→320/"g"、1L→1/"L"、10個→10/"個"、12R→12/"ロール"）。記載がない場合は推測せず 0 / "" にする。',
+    '',
     '【既存食材マスタ】: ' + masterListText,
     '【未完了ToDo一覧 (taskId:タイトル)】: ' + openTaskText
   ].join('\n');
@@ -3643,6 +3651,20 @@ function analyzeReceiptsBatch_(rawImages, rawOwner) {
                 required: ['existingId', 'name', 'category', 'quantity', 'receiptText']
               }
             },
+            priceItems: {
+              type: 'ARRAY',
+              items: {
+                type: 'OBJECT',
+                properties: {
+                  name: { type: 'STRING' },
+                  receiptText: { type: 'STRING' },
+                  price: { type: 'INTEGER' },
+                  unitAmount: { type: 'NUMBER' },
+                  unitType: { type: 'STRING', enum: ['', 'g', 'kg', 'ml', 'L', '個', '本', 'ロール', '枚', '袋'] }
+                },
+                required: ['name', 'receiptText', 'price', 'unitAmount', 'unitType']
+              }
+            },
             matchedTasks: {
               type: 'ARRAY',
               items: {
@@ -3665,6 +3687,7 @@ function analyzeReceiptsBatch_(rawImages, rawOwner) {
             'reviewReason',
             'kakeiboEntries',
             'fridgeItems',
+            'priceItems',
             'matchedTasks'
           ]
         }
@@ -3742,6 +3765,23 @@ function analyzeReceiptsBatch_(rawImages, rawOwner) {
         };
       });
 
+    const priceItems = (Array.isArray(r.priceItems) ? r.priceItems : [])
+      .filter(function (pi) { return pi && Math.round(Number(pi.price || 0)) > 0 && (String(pi.name || '').trim() || String(pi.receiptText || '').trim()); })
+      .map(function (pi) {
+        const rawName = String(pi.name || pi.receiptText || '').trim();
+        const rawReceiptText = String(pi.receiptText || rawName).trim();
+        const matchedMaster = matchIngredientByText_(rawName, masters) || matchIngredientByText_(rawReceiptText, masters);
+        const canonicalName = matchedMaster ? matchedMaster.name : rawName;
+        const unitInfo = pm_normalizeUnit_(pi.unitAmount, pi.unitType);
+        return {
+          name: canonicalName,
+          receiptText: rawReceiptText,
+          price: Math.max(0, Math.round(Number(pi.price || 0))),
+          unitAmount: unitInfo.unitAmount,
+          unitType: unitInfo.unitType
+        };
+      });
+
     const dupKey = buildDuplicateKey_(dateStr, storeName, receiptTotal);
     return {
       receiptId: 'rcpt_' + idx + '_' + Date.now().toString(36),
@@ -3754,7 +3794,8 @@ function analyzeReceiptsBatch_(rawImages, rawOwner) {
       reviewReason: reviewReason,
       isDuplicate: Boolean(dupKey && dupKeys[dupKey]),
       kakeiboEntries: kakeiboEntries,
-      fridgeItems: fridgeItems
+      fridgeItems: fridgeItems,
+      priceItems: priceItems
     };
   });
 
@@ -4141,6 +4182,33 @@ function commitReceiptBatch_(batchId, editedData, rawOwner) {
       } catch (errT) {
         stepState.tasks = { status: 'error', count: 0, error: errT.message || String(errT) };
       }
+    }
+
+    // --- Step 4: 底値・価格推移メモへ品目別価格を自動追記（失敗してもレシート確定は阻害しない） ---
+    try {
+      const priceEntries = [];
+      receipts.forEach(function (rcpt) {
+        const dStr = String(rcpt.date || '').trim() || Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd');
+        const stName = String(rcpt.storeName || '').trim() || '不明な店舗';
+        (Array.isArray(rcpt.priceItems) ? rcpt.priceItems : []).forEach(function (pi) {
+          if (!pi || Number(pi.price || 0) <= 0) return;
+          priceEntries.push({
+            date: dStr,
+            storeName: stName,
+            name: String(pi.name || pi.receiptText || '').trim(),
+            receiptText: String(pi.receiptText || pi.name || '').trim(),
+            price: Math.round(Number(pi.price || 0)),
+            unitAmount: Number(pi.unitAmount || 0) || 0,
+            unitType: String(pi.unitType || '').trim(),
+            addedBy: owner || ''
+          });
+        });
+      });
+      if (priceEntries.length > 0) {
+        pm_recordPriceItems_(priceEntries, ss);
+      }
+    } catch (errPm) {
+      Logger.log('[commitReceiptBatch_] priceMemo skip: ' + (errPm && errPm.message ? errPm.message : errPm));
     }
 
     const allOk =
@@ -4900,6 +4968,10 @@ function doGet(e) {
       });
     }
 
+    if (action === 'priceMemos') {
+      return jsonResponse_(pm_listPriceMemos_());
+    }
+
     throw new Error('未対応の GET action です: ' + action);
   } catch (err) {
     return jsonResponse_({ status: 'error', message: err.message || String(err) });
@@ -5456,6 +5528,17 @@ function handlePostAction_(body) {
     const titles = Array.isArray(body.titles) ? body.titles : (body.title ? [body.title] : []);
     const completedTitles = ss_completeMatchingByTitles_([], titles);
     return Object.assign({ completedTitles: completedTitles }, ss_getShoppingList_({ drainTodo: false }));
+  }
+
+  // 16. 底値・価格推移メモ API（価格メモシート・ふたり共有）
+  if (action === 'priceMemoList') {
+    return pm_listPriceMemos_();
+  }
+  if (action === 'priceMemoUpsert') {
+    return pm_upsertPriceMemo_(body);
+  }
+  if (action === 'priceMemoDelete') {
+    return pm_deletePriceMemo_(body.id || '');
   }
 
   throw new Error('未対応の POST action です: ' + action);
@@ -7736,4 +7819,334 @@ function ss_completeMatchingByTitles_(ingredientIds, names) {
     try { lock.releaseLock(); } catch (ignore) {}
   }
 }
+
+// ============================================================
+// 🏷️ 底値・価格推移メモ（メインスプレッドシート「価格メモ」シート・ふたり共有）
+// ・レシート確定時に品目別価格＋内容量を自動記録（手動追加・編集・削除にも対応）
+// ・kg→g / L→ml へ自動正規化し、クライアント側で100g・100ml・1個あたり単価を自動比較
+// ============================================================
+
+const PM_HEADERS = [
+  'ID',
+  '日付',
+  '店名',
+  '統一品名',
+  '実表記',
+  '金額',
+  '内容量',
+  '単位',
+  '登録者',
+  '更新日時'
+];
+const PM_MAX_ROWS = 1500;
+
+function pm_normalizeUnit_(rawAmount, rawType) {
+  let amt = Number(rawAmount || 0);
+  if (!isFinite(amt) || amt <= 0) {
+    return { unitAmount: 0, unitType: '' };
+  }
+  let ut = String(rawType || '').trim();
+  const utLow = ut.toLowerCase();
+  if (utLow === 'kg' || ut === 'キロ') {
+    amt = Math.round(amt * 1000 * 10) / 10;
+    ut = 'g';
+  } else if (utLow === 'l' || ut === 'リットル' || ut === 'ℓ') {
+    amt = Math.round(amt * 1000 * 10) / 10;
+    ut = 'ml';
+  } else if (utLow === 'g' || ut === 'グラム') {
+    ut = 'g';
+  } else if (utLow === 'ml' || ut === 'ミリリットル' || ut === 'cc') {
+    ut = 'ml';
+  } else if (ut === '個' || ut === 'コ' || ut === '玉' || ut === 'パック') {
+    ut = '個';
+  } else if (ut === '本') {
+    ut = '本';
+  } else if (ut === 'ロール' || utLow === 'r') {
+    ut = 'ロール';
+  } else if (ut === '枚') {
+    ut = '枚';
+  } else if (ut === '袋') {
+    ut = '袋';
+  } else if (!ut) {
+    return { unitAmount: 0, unitType: '' };
+  }
+  amt = Math.round(amt * 10) / 10;
+  return { unitAmount: amt, unitType: ut };
+}
+
+function pm_getPriceMemoSheet_(ssOpt) {
+  const ss = ssOpt || getSpreadsheet_();
+  let sh = ss.getSheetByName(SHEET_NAMES.PRICE_MEMO);
+  if (!sh) {
+    sh = ss.insertSheet(SHEET_NAMES.PRICE_MEMO);
+  }
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, PM_HEADERS.length).setValues([PM_HEADERS]);
+    sh.getRange(1, 1, 1, PM_HEADERS.length)
+      .setFontWeight('bold')
+      .setBackground('#0F766E')
+      .setFontColor('#FFFFFF');
+    sh.setFrozenRows(1);
+    try {
+      sh.setColumnWidth(1, 150);
+      sh.setColumnWidth(2, 100);
+      sh.setColumnWidth(3, 130);
+      sh.setColumnWidth(4, 150);
+      sh.setColumnWidth(5, 220);
+      sh.setColumnWidth(6, 80);
+      sh.setColumnWidth(7, 80);
+      sh.setColumnWidth(8, 70);
+    } catch (ignore) {}
+  }
+  return sh;
+}
+
+function pm_rowToItem_(row, rowNum) {
+  const unitInfo = pm_normalizeUnit_(row[6], row[7]);
+  return {
+    id: String(row[0] || '').trim(),
+    rowNum: rowNum,
+    date: ss_formatDateCell_(row[1]),
+    storeName: String(row[2] || '').trim(),
+    name: String(row[3] || '').trim(),
+    receiptText: String(row[4] || '').trim(),
+    price: Math.max(0, Math.round(Number(row[5] || 0))),
+    unitAmount: unitInfo.unitAmount,
+    unitType: unitInfo.unitType,
+    addedBy: String(row[8] || '').trim(),
+    updatedAt: String(row[9] || '').trim()
+  };
+}
+
+function pm_itemToRow_(it) {
+  return [
+    it.id,
+    it.date || '',
+    it.storeName || '',
+    it.name || '',
+    it.receiptText || '',
+    Math.max(0, Math.round(Number(it.price || 0))),
+    Number(it.unitAmount || 0) || '',
+    it.unitAmount > 0 ? (it.unitType || '') : '',
+    it.addedBy || '',
+    it.updatedAt || nowIso_()
+  ];
+}
+
+function pm_readAllRows_(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  const vals = sheet.getRange(2, 1, lastRow - 1, PM_HEADERS.length).getValues();
+  const out = [];
+  for (let i = 0; i < vals.length; i++) {
+    const id = String(vals[i][0] || '').trim();
+    const nm = String(vals[i][3] || '').trim();
+    const pr = Number(vals[i][5] || 0);
+    if (!id && !nm) continue;
+    if (pr <= 0) continue;
+    out.push(pm_rowToItem_(vals[i], i + 2));
+  }
+  return out;
+}
+
+function pm_stripRowNum_(items) {
+  return items.map(function (it) {
+    return {
+      id: it.id,
+      date: it.date,
+      storeName: it.storeName,
+      name: it.name,
+      receiptText: it.receiptText,
+      price: it.price,
+      unitAmount: it.unitAmount,
+      unitType: it.unitType,
+      addedBy: it.addedBy,
+      updatedAt: it.updatedAt
+    };
+  });
+}
+
+function pm_sortItems_(items) {
+  return items.slice().sort(function (a, b) {
+    if (a.date !== b.date) return String(b.date || '').localeCompare(String(a.date || ''));
+    return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+  });
+}
+
+function pm_listPriceMemos_() {
+  const sh = pm_getPriceMemoSheet_();
+  const items = pm_stripRowNum_(pm_sortItems_(pm_readAllRows_(sh)));
+  return {
+    ok: true,
+    status: 'ok',
+    version: APP_VERSION,
+    count: items.length,
+    items: items
+  };
+}
+
+function pm_recordPriceItems_(entries, ssOpt) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (list.length === 0) return 0;
+  const sh = pm_getPriceMemoSheet_(ssOpt);
+  const existing = pm_readAllRows_(sh);
+  const existingKeys = {};
+  existing.forEach(function (it) {
+    const k = [it.date, normalizeText_(it.storeName), normalizeText_(it.name), it.price].join('|');
+    existingKeys[k] = true;
+  });
+
+  const masters = getMasterItems_();
+  const nowIso = nowIso_();
+  const rowsToAppend = [];
+
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    if (!e) continue;
+    const price = Math.max(0, Math.round(Number(e.price || 0)));
+    if (price <= 0) continue;
+    const rawName = String(e.name || e.receiptText || '').trim();
+    if (!rawName) continue;
+    const rawReceiptText = String(e.receiptText || rawName).trim();
+    const matched = matchIngredientByText_(rawName, masters) || matchIngredientByText_(rawReceiptText, masters);
+    const canonicalName = matched ? matched.name : rawName;
+    const dateStr = ss_formatDateCell_(e.date) || Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd');
+    const storeName = String(e.storeName || '').trim() || '不明な店舗';
+    const unitInfo = pm_normalizeUnit_(e.unitAmount, e.unitType);
+    const dedupKey = [dateStr, normalizeText_(storeName), normalizeText_(canonicalName), price].join('|');
+    if (existingKeys[dedupKey]) continue;
+    existingKeys[dedupKey] = true;
+
+    const item = {
+      id: 'pm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6) + '_' + i,
+      date: dateStr,
+      storeName: storeName,
+      name: canonicalName,
+      receiptText: rawReceiptText,
+      price: price,
+      unitAmount: unitInfo.unitAmount,
+      unitType: unitInfo.unitType,
+      addedBy: String(e.addedBy || '').trim(),
+      updatedAt: nowIso
+    };
+    rowsToAppend.push(pm_itemToRow_(item));
+  }
+
+  if (rowsToAppend.length > 0) {
+    sh.getRange(sh.getLastRow() + 1, 1, rowsToAppend.length, PM_HEADERS.length).setValues(rowsToAppend);
+    // 上限を超えた古い行は自動トリムして軽量維持
+    const totalDataRows = sh.getLastRow() - 1;
+    if (totalDataRows > PM_MAX_ROWS) {
+      const excess = totalDataRows - PM_MAX_ROWS;
+      try { sh.deleteRows(2, excess); } catch (ignore) {}
+    }
+  }
+  return rowsToAppend.length;
+}
+
+function pm_upsertPriceMemo_(body) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    throw new Error('別の更新が実行中です。少し待って再度お試しください。');
+  }
+  try {
+    const sh = pm_getPriceMemoSheet_();
+    const targetId = String((body && body.id) || '').trim();
+    const price = Math.max(0, Math.round(Number((body && body.price) || 0)));
+    if (price <= 0) throw new Error('金額は1円以上で入力してください。');
+
+    const rawName = String((body && (body.name || body.title)) || '').trim();
+    if (!rawName) throw new Error('商品名を入力してください。');
+    const rawReceiptText = String((body && body.receiptText) || rawName).trim();
+    const storeName = String((body && body.storeName) || '').trim() || '不明な店舗';
+    const dateStr = ss_formatDateCell_(body && body.date) || Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd');
+    const unitInfo = pm_normalizeUnit_(body && body.unitAmount, body && body.unitType);
+    const addedBy = String((body && body.addedBy) || '').trim();
+    const nowIso = nowIso_();
+
+    const masters = getMasterItems_();
+    const matched = matchIngredientByText_(rawName, masters);
+    const canonicalName = (body && body.keepExactName) ? rawName : (matched ? matched.name : rawName);
+
+    let savedItem = null;
+    if (targetId) {
+      const rows = pm_readAllRows_(sh);
+      for (let i = 0; i < rows.length; i++) {
+        if (rows[i].id === targetId) {
+          savedItem = Object.assign({}, rows[i], {
+            date: dateStr,
+            storeName: storeName,
+            name: canonicalName,
+            receiptText: rawReceiptText,
+            price: price,
+            unitAmount: unitInfo.unitAmount,
+            unitType: unitInfo.unitType,
+            addedBy: addedBy || rows[i].addedBy,
+            updatedAt: nowIso
+          });
+          sh.getRange(rows[i].rowNum, 1, 1, PM_HEADERS.length).setValues([pm_itemToRow_(savedItem)]);
+          break;
+        }
+      }
+    }
+
+    if (!savedItem) {
+      savedItem = {
+        id: 'pm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        date: dateStr,
+        storeName: storeName,
+        name: canonicalName,
+        receiptText: rawReceiptText,
+        price: price,
+        unitAmount: unitInfo.unitAmount,
+        unitType: unitInfo.unitType,
+        addedBy: addedBy,
+        updatedAt: nowIso
+      };
+      sh.getRange(sh.getLastRow() + 1, 1, 1, PM_HEADERS.length).setValues([pm_itemToRow_(savedItem)]);
+    }
+
+    const allItems = pm_stripRowNum_(pm_sortItems_(pm_readAllRows_(sh)));
+    return {
+      ok: true,
+      status: 'ok',
+      version: APP_VERSION,
+      item: pm_stripRowNum_([savedItem])[0],
+      items: allItems
+    };
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
+}
+
+function pm_deletePriceMemo_(id) {
+  const targetId = String(id || '').trim();
+  if (!targetId) throw new Error('id が必要です。');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    throw new Error('別の更新が実行中です。少し待って再度お試しください。');
+  }
+  try {
+    const sh = pm_getPriceMemoSheet_();
+    const rows = pm_readAllRows_(sh);
+    let deleted = 0;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (rows[i].id === targetId) {
+        sh.deleteRow(rows[i].rowNum);
+        deleted++;
+      }
+    }
+    const allItems = pm_stripRowNum_(pm_sortItems_(pm_readAllRows_(sh)));
+    return {
+      ok: true,
+      status: 'ok',
+      version: APP_VERSION,
+      deletedCount: deleted,
+      items: allItems
+    };
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
+}
+
 

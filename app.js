@@ -329,7 +329,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.34',
+      version: 'v8.4.35',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -352,7 +352,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.34',
+      version: 'v8.4.35',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -2163,12 +2163,14 @@
           if (it.date) metaParts.push(`📅 ${Number(it.date.slice(5, 7))}/${Number(it.date.slice(8, 10))}買う`);
           if (it.place) metaParts.push(`📍 ${it.place}`);
           if (it.memo) metaParts.push(`📝 ${it.memo}`);
+          const priceHint = typeof findPriceHintForTitle === 'function' ? findPriceHintForTitle(it.title) : '';
           return `
             <div class="hub-check-row" data-shop-id="${escapeHtml(it.id)}">
               <button type="button" class="hub-check-box" data-shop-toggle="1" aria-label="購入済みにする"></button>
               <div class="hub-check-body" data-shop-edit="1" style="cursor:pointer;" title="タップで日時・場所を編集">
                 <div class="hub-check-title">${escapeHtml(it.title)}</div>
                 ${metaParts.length > 0 ? `<div class="hub-check-meta">${escapeHtml(metaParts.join(' ／ '))}</div>` : '<div class="hub-check-meta hub-check-meta-hint">タップで日時・場所を設定</div>'}
+                ${priceHint ? `<div class="shop-price-hint">🏷️ ${escapeHtml(priceHint)}</div>` : ''}
               </div>
               <button type="button" class="hub-check-edit" data-shop-edit="1" title="日時・場所を編集" aria-label="日時・場所を編集">✏️</button>
               <button type="button" class="hub-check-del" data-shop-del="1" title="削除" aria-label="削除">✕</button>
@@ -3249,10 +3251,12 @@
   async function refreshHomeDashboard(withNetwork = true, forceNetwork = false) {
     const cfg = loadHubConfig();
     updateGreeting(cfg);
+    renderHomePriceMemoCard();
     await Promise.all([refreshCalendarCard(forceNetwork), refreshBudgetCard()]);
     if (withNetwork) {
       refreshGasSummaryCards(cfg, forceNetwork);
       void fetchShoppingListFromGas({ forceDrain: forceNetwork });
+      void fetchPriceMemosFromGas(forceNetwork);
     }
   }
 
@@ -3971,6 +3975,611 @@
   }
 
   // =========================================================
+  // 🏷️ 底値・価格推移メモ（レシート自動連動＋単価換算＋過去推移グラフ）
+  // =========================================================
+  const HUB_PRICE_MEMO_CACHE_KEY = 'ashiato_price_memo_cache_v1';
+  let cachedPriceMemos = (() => {
+    try {
+      const raw = localStorage.getItem(HUB_PRICE_MEMO_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+        if (parsed && Array.isArray(parsed.items)) return parsed.items;
+      }
+    } catch (ignore) {}
+    return [];
+  })();
+  let lastPriceMemoFetchAt = 0;
+  let priceMemoFetchInFlight = null;
+  let homePriceShowAll = false;
+  let activePriceDetailKey = '';
+  let activePriceDetailMode = 'unit'; // 'unit' | 'total'
+  let editingPriceMemoId = '';
+
+  const PRICE_SYNONYM_MAP = {
+    'たまご': '卵',
+    '玉子': '卵',
+    'ぎゅうにゅう': '牛乳',
+    'ぶたこま': '豚こま肉',
+    'ぶたこまぎれ': '豚こま肉',
+    '豚こま': '豚こま肉',
+    '豚こま切れ': '豚こま肉',
+    '豚小間': '豚こま肉',
+    'とりもも': '鶏もも肉',
+    '鶏もも': '鶏もも肉',
+    'とりむね': '鶏むね肉',
+    '鶏むね': '鶏むね肉',
+    'とうふ': '豆腐',
+    'なっとう': '納豆',
+    'しょくぱん': '食パン',
+    'といれっとぺーぱー': 'トイレットペーパー',
+    'てぃっしゅ': 'ティッシュ'
+  };
+
+  function kataToHiraClient(str) {
+    return String(str || '').replace(/[\u30a1-\u30f6]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+  }
+
+  function normalizePriceSearchText(raw) {
+    let s = String(raw || '').normalize('NFKC').toLowerCase().trim();
+    s = kataToHiraClient(s);
+    s = s.replace(/[\s\u3000・\-ー_\/（）()【】\[\]「」]/g, '');
+    return s;
+  }
+
+  function normalizePriceItemKey(raw) {
+    let s = String(raw || '').normalize('NFKC').trim();
+    s = s.replace(/^(?:🛒|🛍️?|🏷️)\s*/g, '').trim();
+    // 末尾の容量表記（300g, 1000ml, 1L, 10個, 12R 等）を落として同一品目を束ねる
+    s = s.replace(/\s*\d+(?:\.\d+)?\s*(?:kg|g|ml|l|cc|個|コ|玉|本|ロール|r|枚|袋|パック|入|p)\s*$/i, '').trim();
+    const hira = normalizePriceSearchText(s);
+    if (PRICE_SYNONYM_MAP[s]) return normalizePriceSearchText(PRICE_SYNONYM_MAP[s]);
+    if (PRICE_SYNONYM_MAP[hira]) return normalizePriceSearchText(PRICE_SYNONYM_MAP[hira]);
+    return hira;
+  }
+
+  function fmtPriceNum(val) {
+    const n = Number(val);
+    if (!isFinite(n)) return '0';
+    if (n >= 100 || Math.abs(n - Math.round(n)) < 0.05) {
+      return Math.round(n).toLocaleString('ja-JP');
+    }
+    return (Math.round(n * 10) / 10).toLocaleString('ja-JP');
+  }
+
+  function computePriceUnitInfo(price, rawUnitAmount, rawUnitType) {
+    const p = Number(price || 0);
+    let amt = Number(rawUnitAmount || 0);
+    let ut = String(rawUnitType || '').trim();
+    const utLow = ut.toLowerCase();
+    if (utLow === 'kg') {
+      amt = Math.round(amt * 1000 * 10) / 10;
+      ut = 'g';
+    } else if (utLow === 'l') {
+      amt = Math.round(amt * 1000 * 10) / 10;
+      ut = 'ml';
+    }
+    if (!isFinite(p) || p <= 0 || !isFinite(amt) || amt <= 0 || !ut) {
+      return { hasUnit: false, unitType: '', unitAmount: 0, unitPrice: null, baseLabel: '', formattedUnit: '', amountLabel: '' };
+    }
+    let unitPrice = 0;
+    let baseLabel = '';
+    if (ut === 'g') {
+      unitPrice = Math.round((p / amt) * 100 * 10) / 10;
+      baseLabel = '100g';
+    } else if (ut === 'ml') {
+      unitPrice = Math.round((p / amt) * 100 * 10) / 10;
+      baseLabel = '100ml';
+    } else {
+      unitPrice = Math.round((p / amt) * 10) / 10;
+      baseLabel = '1' + ut;
+    }
+    const amtLabel = (ut === 'g' && amt >= 1000 && amt % 1000 === 0)
+      ? `${amt / 1000}kg`
+      : (ut === 'ml' && amt >= 1000 && amt % 100 === 0)
+        ? `${amt / 1000}L`
+        : `${amt}${ut}`;
+    return {
+      hasUnit: true,
+      unitType: ut,
+      unitAmount: amt,
+      unitPrice,
+      baseLabel,
+      formattedUnit: `¥${fmtPriceNum(unitPrice)}/${baseLabel}`,
+      amountLabel: amtLabel
+    };
+  }
+
+  function formatShortDateMd(ymd) {
+    const m = String(ymd || '').match(/^\d{4}-(\d{1,2})-(\d{1,2})/);
+    if (!m) return String(ymd || '');
+    return `${Number(m[1])}/${Number(m[2])}`;
+  }
+
+  function groupPriceMemos(items) {
+    const map = new Map();
+    (items || []).forEach((it) => {
+      if (!it || !it.name || Number(it.price || 0) <= 0) return;
+      const key = normalizePriceItemKey(it.name);
+      if (!key) return;
+      const uInfo = computePriceUnitInfo(it.price, it.unitAmount, it.unitType);
+      const enriched = Object.assign({}, it, { _key: key, _unit: uInfo });
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          displayName: it.name,
+          entries: []
+        });
+      }
+      map.get(key).entries.push(enriched);
+    });
+
+    const groups = [];
+    map.forEach((g) => {
+      g.entries.sort((a, b) => {
+        if (a.date !== b.date) return String(b.date || '').localeCompare(String(a.date || ''));
+        return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+      });
+      // 代表名は最新の統一品名を使用
+      g.displayName = g.entries[0].name;
+      g.latest = g.entries[0];
+
+      // 最も多く使われている単位を主比較単位とする
+      const unitCounts = {};
+      g.entries.forEach((e) => {
+        if (e._unit.hasUnit) {
+          unitCounts[e._unit.unitType] = (unitCounts[e._unit.unitType] || 0) + 1;
+        }
+      });
+      let dominantUnitType = '';
+      let maxCnt = 0;
+      Object.keys(unitCounts).forEach((ut) => {
+        if (unitCounts[ut] > maxCnt) {
+          maxCnt = unitCounts[ut];
+          dominantUnitType = ut;
+        }
+      });
+      g.dominantUnitType = dominantUnitType;
+      g.unitEntries = dominantUnitType
+        ? g.entries.filter((e) => e._unit.hasUnit && e._unit.unitType === dominantUnitType)
+        : [];
+      g.hasUnitComparable = g.unitEntries.length > 0;
+
+      // 底値（単価比較可能なら単価ベース、なければ支払額ベース）
+      if (g.hasUnitComparable) {
+        g.bestUnit = g.unitEntries.reduce((min, e) => (e._unit.unitPrice < min._unit.unitPrice ? e : min), g.unitEntries[0]);
+        g.avgUnit = Math.round((g.unitEntries.reduce((s, e) => s + e._unit.unitPrice, 0) / g.unitEntries.length) * 10) / 10;
+      } else {
+        g.bestUnit = null;
+        g.avgUnit = null;
+      }
+      g.bestTotal = g.entries.reduce((min, e) => (e.price < min.price ? e : min), g.entries[0]);
+      g.avgTotal = Math.round(g.entries.reduce((s, e) => s + e.price, 0) / g.entries.length);
+      g.bestPrimary = g.bestUnit || g.bestTotal;
+      groups.push(g);
+    });
+
+    groups.sort((a, b) => String(b.latest.date || '').localeCompare(String(a.latest.date || '')));
+    return groups;
+  }
+
+  function findPriceHintForTitle(rawTitle) {
+    if (!cachedPriceMemos || cachedPriceMemos.length === 0) return '';
+    const key = normalizePriceItemKey(rawTitle);
+    if (!key) return '';
+    const groups = groupPriceMemos(cachedPriceMemos);
+    const hit = groups.find((g) => g.key === key);
+    if (!hit) return '';
+    const b = hit.bestPrimary;
+    const priceStr = (hit.hasUnitComparable && b._unit.hasUnit)
+      ? `${b._unit.formattedUnit}（${b._unit.amountLabel} ¥${b.price.toLocaleString('ja-JP')}）`
+      : `¥${b.price.toLocaleString('ja-JP')}`;
+    return `底値 ${priceStr}・${b.storeName || ''}`;
+  }
+
+  function savePriceMemoCache(items) {
+    cachedPriceMemos = Array.isArray(items) ? items : [];
+    safeSetLs(HUB_PRICE_MEMO_CACHE_KEY, JSON.stringify({ items: cachedPriceMemos, updatedAt: Date.now() }));
+    renderHomePriceMemoCard();
+    renderShoppingFromCache();
+    if (activePriceDetailKey) {
+      const modal = document.getElementById('hubPriceDetailModal');
+      if (modal && !modal.hidden) renderPriceDetailModal();
+    }
+  }
+
+  async function fetchPriceMemosFromGas(force = false) {
+    const cfg = loadHubConfig();
+    if (!cfg.gasUrl) return null;
+    const now = Date.now();
+    if (!force && lastPriceMemoFetchAt && (now - lastPriceMemoFetchAt) < 60000) return null;
+    if (priceMemoFetchInFlight) return priceMemoFetchInFlight;
+    lastPriceMemoFetchAt = now;
+
+    priceMemoFetchInFlight = (async () => {
+      try {
+        const qs = new URLSearchParams({ action: 'priceMemos', passcode: cfg.passcode });
+        const res = await fetchWithTimeout(cfg.gasUrl + '?' + qs.toString(), { method: 'GET' }, 20000);
+        const data = await res.json();
+        if (data && data.status === 'ok' && Array.isArray(data.items)) {
+          savePriceMemoCache(data.items);
+        }
+        return data;
+      } catch (ignore) {
+        return null;
+      } finally {
+        priceMemoFetchInFlight = null;
+      }
+    })();
+    return priceMemoFetchInFlight;
+  }
+
+  function renderHomePriceMemoCard() {
+    const listEl = document.getElementById('homePriceList');
+    const moreBtn = document.getElementById('homePriceShowMoreBtn');
+    const searchEl = document.getElementById('homePriceSearchInput');
+    if (!listEl) return;
+
+    const rawQ = String((searchEl && searchEl.value) || '').trim();
+    const normQ = normalizePriceSearchText(rawQ);
+    const allGroups = groupPriceMemos(cachedPriceMemos);
+
+    if (allGroups.length === 0) {
+      listEl.innerHTML = '<div class="dash-muted" style="padding:6px 2px;">レシートを読み込むか「＋ 記録」で底値・価格推移が自動で貯まります</div>';
+      if (moreBtn) moreBtn.hidden = true;
+      return;
+    }
+
+    const filtered = normQ
+      ? allGroups.filter((g) => {
+          if (normalizePriceSearchText(g.displayName).includes(normQ)) return true;
+          if (g.key.includes(normQ)) return true;
+          return g.entries.some((e) => (
+            normalizePriceSearchText(e.storeName).includes(normQ) ||
+            normalizePriceSearchText(e.receiptText).includes(normQ) ||
+            normalizePriceSearchText(e.name).includes(normQ)
+          ));
+        })
+      : allGroups;
+
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<div class="dash-muted" style="padding:6px 2px;">「${escapeHtml(rawQ)}」の価格履歴はまだありません</div>`;
+      if (moreBtn) moreBtn.hidden = true;
+      return;
+    }
+
+    const limit = (normQ || homePriceShowAll) ? filtered.length : 5;
+    const shown = filtered.slice(0, limit);
+    listEl.innerHTML = shown.map((g) => {
+      const b = g.bestPrimary;
+      const latest = g.latest;
+      const bestMain = (g.hasUnitComparable && b._unit.hasUnit)
+        ? `🏆 ${b._unit.formattedUnit}`
+        : `🏆 ¥${b.price.toLocaleString('ja-JP')}`;
+      const bestSub = (g.hasUnitComparable && b._unit.hasUnit)
+        ? `${b.storeName}（${b._unit.amountLabel} ¥${b.price.toLocaleString('ja-JP')}）`
+        : `${b.storeName}（${formatShortDateMd(b.date)}）`;
+      const prevStr = latest._unit.hasUnit
+        ? `前回 ${latest._unit.formattedUnit}（${latest.storeName}・${formatShortDateMd(latest.date)}）`
+        : `前回 ¥${latest.price.toLocaleString('ja-JP')}（${latest.storeName}・${formatShortDateMd(latest.date)}）`;
+      return `
+        <button type="button" class="home-price-row" data-price-group="${escapeHtml(g.key)}">
+          <div class="home-price-row-left">
+            <div class="home-price-row-title">
+              <span>${escapeHtml(g.displayName)}</span>
+              <span class="home-price-row-cnt">${g.entries.length}件</span>
+            </div>
+            <div class="home-price-row-sub">${escapeHtml(prevStr)}</div>
+          </div>
+          <div class="home-price-row-right">
+            <div class="home-price-best-badge">${escapeHtml(bestMain)}</div>
+            <div class="home-price-best-store">${escapeHtml(bestSub)}</div>
+          </div>
+        </button>
+      `;
+    }).join('');
+
+    if (moreBtn) {
+      if (!normQ && filtered.length > 5) {
+        moreBtn.hidden = false;
+        moreBtn.textContent = homePriceShowAll
+          ? '折りたたむ ▲'
+          : `すべての品目を見る（全 ${filtered.length} 品） ›`;
+      } else {
+        moreBtn.hidden = true;
+      }
+    }
+  }
+
+  function buildPriceTrendSvg(entriesChrono, isUnitMode, baseLabel) {
+    const pts = entriesChrono
+      .map((e) => ({
+        date: e.date,
+        store: e.storeName,
+        val: isUnitMode ? (e._unit.hasUnit ? e._unit.unitPrice : null) : e.price
+      }))
+      .filter((p) => p.val !== null && isFinite(p.val) && p.val > 0)
+      .slice(-12);
+
+    if (pts.length === 0) {
+      return '<div class="dash-muted" style="text-align:center;padding:18px 8px;font-size:12px;">内容量が入った履歴がないため単価グラフは未表示です。<br>下の履歴の ✏️ からグラム数・個数を入れると自動でグラフ化されます！</div>';
+    }
+
+    const W = 360;
+    const H = 155;
+    const padL = 18;
+    const padR = 18;
+    const padT = 26;
+    const padB = 26;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const vals = pts.map((p) => p.val);
+    const minV = Math.min(...vals);
+    const maxV = Math.max(...vals);
+    const span = maxV - minV || Math.max(1, minV * 0.2);
+    const lo = Math.max(0, minV - span * 0.2);
+    const hi = maxV + span * 0.2;
+    const range = hi - lo || 1;
+
+    const coords = pts.map((p, i) => {
+      const x = pts.length === 1 ? (padL + plotW / 2) : (padL + (plotW * i) / (pts.length - 1));
+      const y = padT + plotH - ((p.val - lo) / range) * plotH;
+      return Object.assign({}, p, { x, y, isMin: p.val === minV });
+    });
+
+    const linePath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+    const areaPath = coords.length > 1
+      ? `${linePath} L${coords[coords.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)} L${coords[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`
+      : '';
+
+    const dotsAndLabels = coords.map((c, idx) => {
+      const showLbl = coords.length <= 6 || idx === 0 || idx === coords.length - 1 || c.isMin;
+      const valTxt = `¥${fmtPriceNum(c.val)}`;
+      const dateTxt = formatShortDateMd(c.date);
+      return `
+        <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${c.isMin ? '5' : '3.8'}" fill="${c.isMin ? '#0F766E' : '#FFFFFF'}" stroke="#0F766E" stroke-width="2.2" />
+        ${showLbl ? `<text x="${c.x.toFixed(1)}" y="${(c.y - 9).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="800" fill="${c.isMin ? '#0F766E' : '#334155'}">${escapeHtml(valTxt)}</text>` : ''}
+        ${showLbl ? `<text x="${c.x.toFixed(1)}" y="${(H - 7).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#64748B">${escapeHtml(dateTxt)}</text>` : ''}
+      `;
+    }).join('');
+
+    const unitCaption = isUnitMode ? `単価推移（¥/${baseLabel}）` : '支払額推移（¥）';
+    return `
+      <div style="font-size:11px;font-weight:800;color:#64748B;margin-bottom:2px;padding-left:4px;">📈 ${escapeHtml(unitCaption)}（直近${pts.length}回）</div>
+      <svg class="price-chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="価格推移グラフ">
+        <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#E2E8F0" stroke-width="1" />
+        <line x1="${padL}" y1="${padT + plotH / 2}" x2="${W - padR}" y2="${padT + plotH / 2}" stroke="#F1F5F9" stroke-width="1" stroke-dasharray="3 3" />
+        ${areaPath ? `<path d="${areaPath}" fill="rgba(13, 148, 136, 0.10)" />` : ''}
+        ${coords.length > 1 ? `<path d="${linePath}" fill="none" stroke="#0D9488" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />` : ''}
+        ${dotsAndLabels}
+      </svg>
+    `;
+  }
+
+  function renderPriceDetailModal() {
+    const groups = groupPriceMemos(cachedPriceMemos);
+    const g = groups.find((x) => x.key === activePriceDetailKey);
+    const modal = document.getElementById('hubPriceDetailModal');
+    if (!g || !modal) {
+      if (modal) modal.hidden = true;
+      return;
+    }
+
+    const titleEl = document.getElementById('hubPriceDetailTitle');
+    const modeSeg = document.getElementById('hubPriceModeSeg');
+    const sumGrid = document.getElementById('hubPriceSummaryGrid');
+    const chartWrap = document.getElementById('hubPriceChartWrap');
+    const histList = document.getElementById('hubPriceHistoryList');
+
+    if (titleEl) titleEl.textContent = `📈 ${g.displayName} の価格推移`;
+
+    if (!g.hasUnitComparable) activePriceDetailMode = 'total';
+    const isUnit = activePriceDetailMode === 'unit' && g.hasUnitComparable;
+    const baseLabel = g.hasUnitComparable ? g.bestUnit._unit.baseLabel : '';
+
+    if (modeSeg) {
+      modeSeg.hidden = !g.hasUnitComparable;
+      modeSeg.querySelectorAll('[data-price-mode]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.priceMode === (isUnit ? 'unit' : 'total'));
+        if (b.dataset.priceMode === 'unit' && baseLabel) {
+          b.textContent = `⚖️ 単価（/${baseLabel}）`;
+        }
+      });
+    }
+
+    if (sumGrid) {
+      const bestObj = isUnit ? g.bestUnit : g.bestTotal;
+      const latestObj = isUnit ? (g.unitEntries[0] || g.latest) : g.latest;
+      const bestVal = isUnit ? bestObj._unit.formattedUnit : `¥${bestObj.price.toLocaleString('ja-JP')}`;
+      const latestVal = (isUnit && latestObj._unit.hasUnit) ? latestObj._unit.formattedUnit : `¥${latestObj.price.toLocaleString('ja-JP')}`;
+      const avgVal = isUnit ? `¥${fmtPriceNum(g.avgUnit)}/${baseLabel}` : `¥${g.avgTotal.toLocaleString('ja-JP')}`;
+      sumGrid.innerHTML = `
+        <div class="price-sum-box is-best">
+          <div class="price-sum-lbl">🏆 底値（最安）</div>
+          <div class="price-sum-val">${escapeHtml(bestVal)}</div>
+          <div class="price-sum-sub">${escapeHtml(bestObj.storeName || '')} ${escapeHtml(formatShortDateMd(bestObj.date))}</div>
+        </div>
+        <div class="price-sum-box">
+          <div class="price-sum-lbl">前回</div>
+          <div class="price-sum-val">${escapeHtml(latestVal)}</div>
+          <div class="price-sum-sub">${escapeHtml(latestObj.storeName || '')} ${escapeHtml(formatShortDateMd(latestObj.date))}</div>
+        </div>
+        <div class="price-sum-box">
+          <div class="price-sum-lbl">平均</div>
+          <div class="price-sum-val">${escapeHtml(avgVal)}</div>
+          <div class="price-sum-sub">${isUnit ? g.unitEntries.length : g.entries.length}件の平均</div>
+        </div>
+      `;
+    }
+
+    if (chartWrap) {
+      const chrono = (isUnit ? g.unitEntries : g.entries).slice().reverse();
+      chartWrap.innerHTML = buildPriceTrendSvg(chrono, isUnit, baseLabel);
+    }
+
+    if (histList) {
+      const bestId = (isUnit ? g.bestUnit : g.bestTotal)?.id || '';
+      histList.innerHTML = g.entries.map((e) => {
+        const isBest = e.id === bestId;
+        const unitMeta = e._unit.hasUnit
+          ? `${e._unit.amountLabel}・${e._unit.formattedUnit}`
+          : '容量なし（✏️から追記可）';
+        const rawSub = (e.receiptText && e.receiptText !== e.name) ? ` ／ ${e.receiptText}` : '';
+        return `
+          <div class="price-hist-row ${isBest ? 'is-best' : ''}" data-pm-id="${escapeHtml(e.id)}">
+            <div class="price-hist-left">
+              <div class="price-hist-top">${isBest ? '🏆 ' : ''}${escapeHtml(e.storeName || '不明な店舗')} <span style="font-size:11px;font-weight:700;color:#64748B;">${escapeHtml(e.date || '')}</span></div>
+              <div class="price-hist-sub">${escapeHtml(unitMeta + rawSub)}</div>
+            </div>
+            <div class="price-hist-right">
+              <div class="price-hist-val-wrap">
+                <div class="price-hist-price">¥${e.price.toLocaleString('ja-JP')}</div>
+                ${e._unit.hasUnit ? `<div class="price-hist-unit">${escapeHtml(e._unit.formattedUnit)}</div>` : ''}
+              </div>
+              <button type="button" class="hub-check-edit" data-pm-edit="1" title="金額・内容量を編集" aria-label="編集">✏️</button>
+              <button type="button" class="hub-check-del" data-pm-del="1" title="削除" aria-label="削除">✕</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+  }
+
+  function openPriceDetailModal(groupKey) {
+    const groups = groupPriceMemos(cachedPriceMemos);
+    const g = groups.find((x) => x.key === groupKey);
+    if (!g) return;
+    activePriceDetailKey = groupKey;
+    activePriceDetailMode = g.hasUnitComparable ? 'unit' : 'total';
+    renderPriceDetailModal();
+    const modal = document.getElementById('hubPriceDetailModal');
+    if (modal) modal.hidden = false;
+  }
+
+  function updatePriceEditUnitPreview() {
+    const preview = document.getElementById('hubPriceUnitPreview');
+    if (!preview) return;
+    const price = Number(document.getElementById('hubPriceEditPrice')?.value || 0);
+    const uAmt = Number(document.getElementById('hubPriceEditUnitAmount')?.value || 0);
+    const uType = String(document.getElementById('hubPriceEditUnitType')?.value || '').trim();
+    const info = computePriceUnitInfo(price, uAmt, uType);
+    if (info.hasUnit) {
+      preview.textContent = `⚖️ 自動換算：${info.formattedUnit}（${info.amountLabel} で ¥${Math.round(price).toLocaleString('ja-JP')}）`;
+    } else if (uAmt > 0 && !uType) {
+      preview.textContent = '右側の単位（g / ml / 個 など）を選ぶと単価を自動計算します';
+    } else {
+      preview.textContent = '内容量を入れると「¥/100g」や「¥/個」を自動計算します（空欄なら1点価格）';
+    }
+  }
+
+  function openPriceEditModal(entryOrPreset = null) {
+    const modal = document.getElementById('hubPriceEditModal');
+    if (!modal) return;
+    const isEdit = Boolean(entryOrPreset && entryOrPreset.id);
+    editingPriceMemoId = isEdit ? String(entryOrPreset.id) : '';
+    const titleEl = document.getElementById('hubPriceEditTitle');
+    if (titleEl) titleEl.textContent = isEdit ? '✏️ 価格・内容量を編集' : '🏷️ 価格を記録';
+
+    const nameEl = document.getElementById('hubPriceEditName');
+    const rawEl = document.getElementById('hubPriceEditReceiptText');
+    const priceEl = document.getElementById('hubPriceEditPrice');
+    const dateEl = document.getElementById('hubPriceEditDate');
+    const uAmtEl = document.getElementById('hubPriceEditUnitAmount');
+    const uTypeEl = document.getElementById('hubPriceEditUnitType');
+    const storeEl = document.getElementById('hubPriceEditStore');
+    const chipsEl = document.getElementById('hubPriceEditStoreChips');
+
+    if (nameEl) nameEl.value = (entryOrPreset && entryOrPreset.name) || '';
+    if (rawEl) rawEl.value = (entryOrPreset && entryOrPreset.receiptText && entryOrPreset.receiptText !== entryOrPreset.name) ? entryOrPreset.receiptText : '';
+    if (priceEl) priceEl.value = (entryOrPreset && entryOrPreset.price) ? String(entryOrPreset.price) : '';
+    if (dateEl) dateEl.value = (entryOrPreset && entryOrPreset.date) || todayYmd();
+    if (uAmtEl) uAmtEl.value = (entryOrPreset && Number(entryOrPreset.unitAmount) > 0) ? String(entryOrPreset.unitAmount) : '';
+    if (uTypeEl) uTypeEl.value = (entryOrPreset && entryOrPreset.unitType) || '';
+    if (storeEl) storeEl.value = (entryOrPreset && entryOrPreset.storeName) || '';
+
+    if (chipsEl) {
+      const fromHistory = [...new Set(cachedPriceMemos.map((x) => x && x.storeName).filter(Boolean))];
+      const defaults = ['ハローズ', 'トライアル', 'イオン', 'コスモス', 'ダイソー', '業務スーパー', 'ドラッグストア'];
+      const uniq = [...new Set([...fromHistory, ...defaults])].slice(0, 8);
+      chipsEl.innerHTML = uniq.map((st) => `<button type="button" class="hub-chip-btn" data-pm-store-chip="${escapeHtml(st)}">📍 ${escapeHtml(st)}</button>`).join('');
+    }
+    updatePriceEditUnitPreview();
+    modal.hidden = false;
+  }
+
+  async function savePriceMemoFromModal() {
+    const name = String(document.getElementById('hubPriceEditName')?.value || '').trim();
+    const receiptText = String(document.getElementById('hubPriceEditReceiptText')?.value || '').trim();
+    const price = Math.round(Number(document.getElementById('hubPriceEditPrice')?.value || 0));
+    const date = String(document.getElementById('hubPriceEditDate')?.value || '').trim() || todayYmd();
+    const unitAmount = Number(document.getElementById('hubPriceEditUnitAmount')?.value || 0) || 0;
+    const unitType = unitAmount > 0 ? String(document.getElementById('hubPriceEditUnitType')?.value || '').trim() : '';
+    const storeName = String(document.getElementById('hubPriceEditStore')?.value || '').trim() || '不明な店舗';
+
+    if (!name) {
+      showToast('統一品名を入力してください');
+      return;
+    }
+    if (price <= 0) {
+      showToast('金額（1円以上）を入力してください');
+      return;
+    }
+
+    const targetId = editingPriceMemoId;
+    const editModal = document.getElementById('hubPriceEditModal');
+    if (editModal) editModal.hidden = true;
+    editingPriceMemoId = '';
+
+    const unitInfo = computePriceUnitInfo(price, unitAmount, unitType);
+    const toastNote = unitInfo.hasUnit ? `（${unitInfo.formattedUnit}）` : '';
+    showToast(`🏷️ 「${name}」¥${price.toLocaleString('ja-JP')}${toastNote} を保存中...`);
+
+    try {
+      const res = await postShoppingGas('priceMemoUpsert', {
+        id: targetId,
+        name,
+        receiptText: receiptText || name,
+        price,
+        date,
+        unitAmount,
+        unitType,
+        storeName,
+        addedBy: getMyShoppingActorName()
+      });
+      if (Array.isArray(res.items)) {
+        savePriceMemoCache(res.items);
+        if (activePriceDetailKey) {
+          const newKey = normalizePriceItemKey((res.item && res.item.name) || name);
+          if (newKey) activePriceDetailKey = newKey;
+          const detailModal = document.getElementById('hubPriceDetailModal');
+          if (detailModal && !detailModal.hidden) renderPriceDetailModal();
+        }
+      }
+      showToast(`✅ 「${name}」の価格を保存しました${toastNote}`);
+    } catch (err) {
+      showToast('価格メモの保存に失敗しました: ' + (err && err.message ? err.message : '通信エラー'));
+    }
+  }
+
+  async function deletePriceMemoById(id) {
+    const target = cachedPriceMemos.find((x) => x && x.id === id);
+    if (!target) return;
+    const ok = await showHubConfirm(`「${target.name}（${target.storeName} ¥${target.price.toLocaleString('ja-JP')}）」の価格履歴を削除しますか？`, '削除する');
+    if (!ok) return;
+    const prev = cachedPriceMemos.slice();
+    savePriceMemoCache(cachedPriceMemos.filter((x) => x && x.id !== id));
+    showToast('価格履歴を削除しました');
+    try {
+      const res = await postShoppingGas('priceMemoDelete', { id });
+      if (Array.isArray(res.items)) savePriceMemoCache(res.items);
+    } catch (err) {
+      savePriceMemoCache(prev);
+      showToast('削除に失敗しました');
+    }
+  }
+
+  // =========================================================
   // ホームサブタブ切替（今日 / タスク / 買い物）
   // =========================================================
   function switchHomeSubTab(subKey) {
@@ -4200,7 +4809,7 @@
       }
       return true;
     }
-    const ids = ['hubShopEditModal', 'hubFlyerModal', 'hubManualModal', 'hubQuickSheet', 'hubSettingsModal'];
+    const ids = ['hubPriceEditModal', 'hubPriceDetailModal', 'hubShopEditModal', 'hubFlyerModal', 'hubManualModal', 'hubQuickSheet', 'hubSettingsModal'];
     for (const id of ids) {
       const el = document.getElementById(id);
       if (el && !el.hidden) {
@@ -5769,6 +6378,109 @@
       });
     });
 
+    // 🏷️ ホーム：底値・価格推移メモカード＆モーダル操作
+    const homePriceAddBtn = document.getElementById('homePriceAddBtn');
+    if (homePriceAddBtn) {
+      homePriceAddBtn.addEventListener('click', () => openPriceEditModal(null));
+    }
+    const homePriceSearchInput = document.getElementById('homePriceSearchInput');
+    if (homePriceSearchInput) {
+      homePriceSearchInput.addEventListener('input', () => {
+        homePriceShowAll = false;
+        renderHomePriceMemoCard();
+      });
+    }
+    const homePriceShowMoreBtn = document.getElementById('homePriceShowMoreBtn');
+    if (homePriceShowMoreBtn) {
+      homePriceShowMoreBtn.addEventListener('click', () => {
+        homePriceShowAll = !homePriceShowAll;
+        renderHomePriceMemoCard();
+      });
+    }
+    const homePriceList = document.getElementById('homePriceList');
+    if (homePriceList) {
+      homePriceList.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-price-group]');
+        if (!btn) return;
+        openPriceDetailModal(btn.dataset.priceGroup || '');
+      });
+    }
+
+    const priceDetailModal = document.getElementById('hubPriceDetailModal');
+    const closePriceDetailModal = () => { if (priceDetailModal) priceDetailModal.hidden = true; };
+    const closePriceDetailBtn = document.getElementById('hubClosePriceDetailBtn');
+    if (closePriceDetailBtn) closePriceDetailBtn.addEventListener('click', closePriceDetailModal);
+    if (priceDetailModal) {
+      priceDetailModal.addEventListener('click', (e) => { if (e.target === priceDetailModal) closePriceDetailModal(); });
+    }
+    const priceModeSeg = document.getElementById('hubPriceModeSeg');
+    if (priceModeSeg) {
+      priceModeSeg.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-price-mode]');
+        if (!btn) return;
+        activePriceDetailMode = btn.dataset.priceMode === 'total' ? 'total' : 'unit';
+        renderPriceDetailModal();
+      });
+    }
+    const priceDetailAddBtn = document.getElementById('hubPriceDetailAddBtn');
+    if (priceDetailAddBtn) {
+      priceDetailAddBtn.addEventListener('click', () => {
+        const g = groupPriceMemos(cachedPriceMemos).find((x) => x.key === activePriceDetailKey);
+        const latest = g && g.latest;
+        openPriceEditModal({
+          name: (g && g.displayName) || '',
+          unitType: (latest && latest.unitType) || ''
+        });
+      });
+    }
+    const priceHistoryList = document.getElementById('hubPriceHistoryList');
+    if (priceHistoryList) {
+      priceHistoryList.addEventListener('click', (e) => {
+        const editBtn = e.target.closest('[data-pm-edit]');
+        if (editBtn) {
+          const entry = cachedPriceMemos.find((x) => x && x.id === editBtn.dataset.pmEdit);
+          if (entry) openPriceEditModal(entry);
+          return;
+        }
+        const delBtn = e.target.closest('[data-pm-del]');
+        if (delBtn) {
+          void deletePriceMemoById(delBtn.dataset.pmDel || '');
+        }
+      });
+    }
+
+    const priceEditModal = document.getElementById('hubPriceEditModal');
+    const closePriceEditModal = () => {
+      if (priceEditModal) priceEditModal.hidden = true;
+      editingPriceMemoId = '';
+    };
+    const closePriceEditBtn = document.getElementById('hubClosePriceEditBtn');
+    const cancelPriceEditBtn = document.getElementById('hubCancelPriceEditBtn');
+    if (closePriceEditBtn) closePriceEditBtn.addEventListener('click', closePriceEditModal);
+    if (cancelPriceEditBtn) cancelPriceEditBtn.addEventListener('click', closePriceEditModal);
+    if (priceEditModal) {
+      priceEditModal.addEventListener('click', (e) => { if (e.target === priceEditModal) closePriceEditModal(); });
+    }
+    const priceEditPrice = document.getElementById('hubPriceEditPrice');
+    const priceEditUnitAmount = document.getElementById('hubPriceEditUnitAmount');
+    const priceEditUnitType = document.getElementById('hubPriceEditUnitType');
+    if (priceEditPrice) priceEditPrice.addEventListener('input', updatePriceEditUnitPreview);
+    if (priceEditUnitAmount) priceEditUnitAmount.addEventListener('input', updatePriceEditUnitPreview);
+    if (priceEditUnitType) priceEditUnitType.addEventListener('change', updatePriceEditUnitPreview);
+    const priceEditStoreChips = document.getElementById('hubPriceEditStoreChips');
+    if (priceEditStoreChips) {
+      priceEditStoreChips.addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-pm-store-chip]');
+        if (!chip) return;
+        const inp = document.getElementById('hubPriceEditStore');
+        if (inp) inp.value = chip.dataset.pmStoreChip || '';
+      });
+    }
+    const savePriceEditBtn = document.getElementById('hubSavePriceEditBtn');
+    if (savePriceEditBtn) {
+      savePriceEditBtn.addEventListener('click', () => { void savePriceMemoFromModal(); });
+    }
+
     // ヘッダーアクション
     const refreshDashBtn = document.getElementById('hubRefreshDashBtn');
     if (refreshDashBtn) {
@@ -6452,22 +7164,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.34',
+        url: './gas/ashiato_main_gas.gs?v=8.4.35',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.34',
+        url: './gas/paircal_sync_gas.gs?v=8.4.35',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.34',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.35',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.34',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.35',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }

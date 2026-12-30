@@ -7,12 +7,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="あしあと" />
-  <link rel="manifest" href="./manifest.json?v=8.4.34" />
-  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=8.4.34" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=8.4.34" />
-  <link rel="icon" type="image/png" sizes="64x64" href="./favicon-64.png?v=8.4.34" />
+  <link rel="manifest" href="./manifest.json?v=8.4.35" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=8.4.35" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=8.4.35" />
+  <link rel="icon" type="image/png" sizes="64x64" href="./favicon-64.png?v=8.4.35" />
   <title>あしあと</title>
-  <link rel="stylesheet" href="./styles.css?v=8.4.34" />
+  <link rel="stylesheet" href="./styles.css?v=8.4.35" />
 </head>
 <body>
   <!-- アプリ起動時スプラッシュ（写真＋コメント＋今日の予定・シフト表示） -->
@@ -49,7 +49,7 @@
               <div id="homeUserName" class="home-username">ゆうと 👋</div>
             </div>
             <div class="home-header-actions">
-              <span class="ver-pill" title="あしあと">v8.4.34</span>
+              <span class="ver-pill" title="あしあと">v8.4.35</span>
               <button id="hubGoshuinBtn" class="icon-circle-btn" type="button" title="御朱印巡り" aria-label="御朱印巡りを開く">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M5 10h14"/><path d="M7 6v14"/><path d="M17 6v14"/><path d="M12 6v4"/></svg>
               </button>
@@ -210,8 +210,32 @@
             </button>
           </div>
 
+          <!-- 6. 底値・価格推移メモカード（レシート自動連動＋検索＋単価比較） -->
+          <div id="dashPriceMemoCard" class="dash-card">
+            <div class="dash-card-head">
+              <h2 class="dash-card-title">🏷️ 底値・価格推移メモ</h2>
+              <div class="home-price-head-actions">
+                <button id="homePriceAddBtn" class="dash-link-btn" type="button">＋ 記録</button>
+              </div>
+            </div>
+            <div class="home-price-search-wrap">
+              <span class="home-price-search-ico" aria-hidden="true">🔍</span>
+              <input
+                id="homePriceSearchInput"
+                type="search"
+                class="home-price-search-input"
+                placeholder="品名・店名で検索（例：牛乳、卵、豚こま、ハローズ）"
+                autocomplete="off"
+              />
+            </div>
+            <div id="homePriceList" class="home-price-list">
+              <div class="dash-muted" style="padding:6px 2px;">レシートを読み込むか「＋ 記録」で底値・価格推移が自動で貯まります</div>
+            </div>
+            <button id="homePriceShowMoreBtn" class="home-price-more-btn" type="button" hidden>すべて表示する ›</button>
+          </div>
+
           <div class="home-footer-note">
-            <span>🐾 あしあと v8.4.34（ふたりの軌跡）</span>
+            <span>🐾 あしあと v8.4.35（ふたりの軌跡）</span>
           </div>
         </div>
 
@@ -296,10 +320,10 @@
     </section>
 
     <!-- 4つの機能ビュー（iframe・二重バーなし・セーフエリア対応） -->
-    <iframe id="frame-paircal" class="app-frame" data-src="./apps/paircal/index.html?v=8.4.34" allow="clipboard-read; clipboard-write" title="ペアカレ"></iframe>
-    <iframe id="frame-receipt" class="app-frame" data-src="./apps/receipt/index.html?v=8.4.34" allow="clipboard-read; clipboard-write" title="レシート読取"></iframe>
-    <iframe id="frame-kakeibo" class="app-frame" data-src="./apps/kakeibo/index.html?v=8.4.34" allow="clipboard-read; clipboard-write" title="家計簿"></iframe>
-    <iframe id="frame-recipe" class="app-frame" data-src="./apps/recipe/index.html?v=8.4.34" allow="clipboard-read; clipboard-write" title="レシピ・冷蔵庫"></iframe>
+    <iframe id="frame-paircal" class="app-frame" data-src="./apps/paircal/index.html?v=8.4.35" allow="clipboard-read; clipboard-write" title="ペアカレ"></iframe>
+    <iframe id="frame-receipt" class="app-frame" data-src="./apps/receipt/index.html?v=8.4.35" allow="clipboard-read; clipboard-write" title="レシート読取"></iframe>
+    <iframe id="frame-kakeibo" class="app-frame" data-src="./apps/kakeibo/index.html?v=8.4.35" allow="clipboard-read; clipboard-write" title="家計簿"></iframe>
+    <iframe id="frame-recipe" class="app-frame" data-src="./apps/recipe/index.html?v=8.4.35" allow="clipboard-read; clipboard-write" title="レシピ・冷蔵庫"></iframe>
   </main>
 
   <!-- 統一1段ボトムナビ（線画SVG統一 ＋ 中央コンテキスト連動FAB・長押しクイックメニュー） -->
@@ -441,7 +465,7 @@
   <div id="hubSettingsModal" class="hub-modal-bg" hidden>
     <div class="hub-modal hub-modal-tall" role="dialog" aria-modal="true" aria-label="統合設定">
       <div class="hub-modal-head">
-        <h2>⚙️ あしあと 設定（v8.4.34）</h2>
+        <h2>⚙️ あしあと 設定（v8.4.35）</h2>
         <button id="hubCloseModalBtn" class="hub-close" type="button" aria-label="閉じる">✕</button>
       </div>
 
@@ -534,7 +558,7 @@
           <div class="hub-gas-card" style="margin-bottom:10px;">
             <div class="hub-gas-card-head">
               <strong>① 個人バックアップ＆月別家計簿GASコード</strong>
-              <span class="hub-gas-tag">v8.4.34・無料</span>
+              <span class="hub-gas-tag">v8.4.35・無料</span>
             </div>
             <p class="hub-gas-desc">1つのフォルダに <strong>①引継ぎ復元JSON（最新＋14日分） ②月別スプレッドシート（202701_あしあと家計簿 等・月毎自動分割） ③Gemini家計相談レポート</strong> を自動生成・更新します。</p>
             <div class="hub-gas-btn-row">
@@ -807,7 +831,7 @@
           <div class="hub-gas-card">
             <div class="hub-gas-card-head">
               <strong>① あしあと統合GAS（レシピ・冷蔵庫・レシート）</strong>
-              <span class="hub-gas-tag">v8.4.34</span>
+              <span class="hub-gas-tag">v8.4.35</span>
             </div>
             <p class="hub-gas-desc">冷蔵庫9カテゴリ自動分類・レシート一括解析・買い物完了→在庫自動反映を含む全機能版（<code>ashiato_main_gas.gs</code>）</p>
             <div class="hub-gas-btn-row">
@@ -831,7 +855,7 @@
           <div class="hub-gas-card">
             <div class="hub-gas-card-head">
               <strong>③ Gemini統合スキル（チラシ・レシピ・予定・タスク・家計相談）</strong>
-              <span class="hub-gas-tag">v8.4.34・0円</span>
+              <span class="hub-gas-tag">v8.4.35・0円</span>
             </div>
             <p class="hub-gas-desc">Geminiアプリの <code>@スキル</code> や「保存済み情報」へそのまま貼れる、チラシ読取・レシピ相談・買い物/予定登録・<strong>個人ドライブ連携の家計アドバイス相談</strong>の統合スキル全文（<code>paircal_gemini_unified_skill.md</code>）</p>
             <div class="hub-gas-btn-row">
@@ -843,7 +867,7 @@
           <div class="hub-gas-card">
             <div class="hub-gas-card-head">
               <strong>④ 個人Googleドライブ自動バックアップ＆月別家計簿GAS</strong>
-              <span class="hub-gas-tag">v8.4.34</span>
+              <span class="hub-gas-tag">v8.4.35</span>
             </div>
             <p class="hub-gas-desc">自分のGoogleドライブへ家計簿・個人設定の引継ぎJSON（14日分）＋月別スプレッドシート（YYYYMM分割）＋Gemini家計相談レポートを自動保存する専用コード（<code>ashiato_personal_backup_gas.gs</code>）</p>
             <div class="hub-gas-btn-row">
@@ -863,7 +887,7 @@
         <h2>📖 あしあと 使い方・説明書</h2>
         <button id="hubCloseManualBtn" class="hub-close" type="button" aria-label="閉じる">✕</button>
       </div>
-      <p class="hub-manual-lead">知りたい項目をタップして開けます（v8.4.34）</p>
+      <p class="hub-manual-lead">知りたい項目をタップして開けます（v8.4.35）</p>
 
       <details class="hub-acc" open>
         <summary>1. 基本操作と下部ナビ（1段統一）</summary>
@@ -1033,6 +1057,87 @@
     </div>
   </div>
 
+  <!-- 🏷️ 価格推移・底値詳細モーダル -->
+  <div id="hubPriceDetailModal" class="hub-modal-bg" hidden>
+    <div class="hub-modal" style="max-width:440px;">
+      <div class="hub-modal-head">
+        <h3 id="hubPriceDetailTitle">📈 価格推移</h3>
+        <button id="hubClosePriceDetailBtn" class="hub-icon-close" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <div class="hub-modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div id="hubPriceModeSeg" class="price-mode-seg" hidden>
+          <button type="button" class="price-mode-btn active" data-price-mode="unit">⚖️ 単価で比較</button>
+          <button type="button" class="price-mode-btn" data-price-mode="total">💴 支払額で比較</button>
+        </div>
+        <div id="hubPriceSummaryGrid" class="price-summary-grid"></div>
+        <div id="hubPriceChartWrap" class="price-chart-wrap"></div>
+        <div class="price-hist-head">
+          <span>📋 購入履歴（新しい順）</span>
+          <button id="hubPriceDetailAddBtn" type="button" class="dash-link-btn">＋ この品目を記録</button>
+        </div>
+        <div id="hubPriceHistoryList" class="price-history-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 🏷️ 価格メモ追加・編集モーダル（内容量・グラム数の後から追記にも対応） -->
+  <div id="hubPriceEditModal" class="hub-modal-bg" hidden style="z-index:106;">
+    <div class="hub-modal" style="max-width:420px;">
+      <div class="hub-modal-head">
+        <h3 id="hubPriceEditTitle">🏷️ 価格を記録</h3>
+        <button id="hubClosePriceEditBtn" class="hub-icon-close" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <div class="hub-modal-body" style="display:flex;flex-direction:column;gap:11px;">
+        <div class="hub-field">
+          <label for="hubPriceEditName">統一品名（同じものをまとめる名前）</label>
+          <input id="hubPriceEditName" type="text" placeholder="例：牛乳、豚こま肉、卵、トイレットペーパー" autocomplete="off" />
+        </div>
+        <div class="hub-field">
+          <label for="hubPriceEditReceiptText">実際の商品名・メモ（任意）</label>
+          <input id="hubPriceEditReceiptText" type="text" placeholder="例：明治おいしい牛乳 1000ml、特売パック" autocomplete="off" />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div class="hub-field">
+            <label for="hubPriceEditPrice">金額（円）</label>
+            <input id="hubPriceEditPrice" type="number" inputmode="numeric" min="1" placeholder="例：218" />
+          </div>
+          <div class="hub-field">
+            <label for="hubPriceEditDate">購入日</label>
+            <input id="hubPriceEditDate" type="date" />
+          </div>
+        </div>
+        <div class="hub-field">
+          <label>内容量・グラム数（入れると単価を自動計算！）</label>
+          <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:8px;">
+            <input id="hubPriceEditUnitAmount" type="number" inputmode="decimal" step="any" min="0" placeholder="例：300（任意）" />
+            <select id="hubPriceEditUnitType" style="min-height:42px;border:1.5px solid #E2E8F0;border-radius:11px;padding:0 10px;font-size:13px;font-weight:700;background:#fff;">
+              <option value="">単位なし（1点）</option>
+              <option value="g">g（→100g単価）</option>
+              <option value="kg">kg（→100g単価）</option>
+              <option value="ml">ml（→100ml単価）</option>
+              <option value="L">L（→100ml単価）</option>
+              <option value="個">個（→1個単価）</option>
+              <option value="本">本（→1本単価）</option>
+              <option value="ロール">ロール（→1ロール単価）</option>
+              <option value="枚">枚（→1枚単価）</option>
+              <option value="袋">袋（→1袋単価）</option>
+            </select>
+          </div>
+          <div id="hubPriceUnitPreview" class="price-unit-preview">内容量を入れると「¥/100g」や「¥/個」を自動計算します</div>
+        </div>
+        <div class="hub-field">
+          <label for="hubPriceEditStore">📍 お店（スーパー等）</label>
+          <input id="hubPriceEditStore" type="text" placeholder="例：ハローズ、トライアル、イオン" autocomplete="off" />
+          <div id="hubPriceEditStoreChips" class="hub-shop-quick-chips" style="margin-top:6px;"></div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:4px;">
+          <button id="hubCancelPriceEditBtn" type="button" class="hub-soft-btn" style="flex:1;">キャンセル</button>
+          <button id="hubSavePriceEditBtn" type="button" class="hub-save-btn" style="flex:1.4;">💾 保存する</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ⛩️ 御朱印めぐり 全画面オーバーレイ（白いCustom Tabバーを消して全画面表示） -->
   <div id="hubGoshuinOverlay" class="hub-goshuin-overlay" hidden aria-label="御朱印めぐり">
     <div class="hub-goshuin-bar">
@@ -1050,6 +1155,6 @@
   </div>
 
   <div id="hubToast" class="hub-toast" hidden></div>
-  <script src="./app.js?v=8.4.34"></script>
+  <script src="./app.js?v=8.4.35"></script>
 </body>
 </html>
