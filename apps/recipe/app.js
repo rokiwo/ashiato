@@ -1384,39 +1384,36 @@
     }
   }
 
-  async function markOutOfStockWithAutoTask(ingredientId) {
+  async function markOutOfStockWithAutoTask(ingredientId, addToShopping = true) {
     const target = state.inventory.find(i => i.id === ingredientId);
     if (!target || !target.inStock) return;
 
+    const shouldAdd = Boolean(addToShopping);
     const prevSnapshot = cloneObj({ inventory: state.inventory, tasks: state.tasks });
 
     // 1. 即画面反映（楽観的UI更新）
     target.inStock = false;
     target.status = 'なし';
     target.updatedAt = new Date().toISOString();
-    const localTaskRes = addTaskLocally(target.name, target);
+    const localTaskRes = shouldAdd ? addTaskLocally(target.name, target) : { added: false, task: null };
     const localTempTask = localTaskRes.task || null;
     let canceledBeforeSync = false;
     saveCache();
     renderAll();
 
+    const toastText = shouldAdd
+      ? (localTaskRes.added
+          ? `「${target.name}」を在庫から消して買い物リストに追加しました`
+          : `「${target.name}」を在庫から消しました（買い物登録済み）`)
+      : `「${target.name}」を在庫から消しました`;
+
     showToast(
-      localTaskRes.added
-        ? `「${target.name}」なし → 買い物リストに追加`
-        : `「${target.name}」をなしに変更（買い物登録済み）`,
+      toastText,
       () => {
         canceledBeforeSync = true;
         restoreStockAndRemoveTempTask(target.id, localTempTask?.id);
       },
-      localTaskRes.added
-        ? {
-            label: '買わない',
-            onClick: () => {
-              canceledBeforeSync = true;
-              removeTaskOnly(localTempTask?.id, target.name);
-            }
-          }
-        : null
+      null
     );
 
     // 2. 裏側でGAS同期
@@ -1426,16 +1423,19 @@
       const resp = await apiPost('setStock', {
         ingredientId: target.id,
         status: 'なし',
-        addToTask: true
+        addToTask: shouldAdd
       });
       if (resp.taskResult && resp.taskResult.task && localTempTask) {
         const realTaskId = resp.taskResult.task.id;
         localTempTask.id = realTaskId;
         if (canceledBeforeSync && realTaskId) {
-          // 通信完了前に「買わない」「元に戻す」が押されていた場合はサーバー側の新規タスクも確実に削除する
+          // 通信完了前に「元に戻す」が押されていた場合はサーバー側の新規タスクも確実に削除する
           apiPost('deleteTask', { taskId: realTaskId }).catch(() => {});
         }
         saveCache();
+      }
+      if (shouldAdd && !canceledBeforeSync) {
+        try { window.parent.postMessage({ type: 'life-hub:shopping-list-changed' }, '*'); } catch {}
       }
       setSyncState('idle', '');
     } catch (err) {
@@ -2860,11 +2860,11 @@
         delBtn.type = 'button';
         delBtn.className = 'chip-del-btn';
         delBtn.textContent = '✕';
-        delBtn.title = `「${item.name}」をなしにして買い物リストへ追加`;
-        delBtn.setAttribute('aria-label', `${item.name}をなしにする`);
+        delBtn.title = `「${item.name}」を在庫から消す`;
+        delBtn.setAttribute('aria-label', `${item.name}を在庫から消す`);
         delBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          markOutOfStockWithAutoTask(item.id);
+          openOutOfStockConfirmModal(item);
         });
 
         chip.appendChild(nameBtn);
@@ -2875,6 +2875,69 @@
       acc.appendChild(grid);
       container.appendChild(acc);
     });
+  }
+
+  function openOutOfStockConfirmModal(item) {
+    if (!item || !item.id) return;
+    let modal = document.getElementById('fridgeOutOfStockModal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'fridgeOutOfStockModal';
+      modal.style.cssText = 'position:fixed;inset:0;z-index:115;background:rgba(15,23,42,0.52);display:flex;align-items:center;justify-content:center;padding:18px;backdrop-filter:blur(2px);';
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) modal.style.display = 'none';
+      });
+      document.body.appendChild(modal);
+    }
+
+    const normName = normalizeText(item.name);
+    const alreadyInShopping = (state.tasks || []).some((t) => {
+      if (!t || t.completed) return false;
+      const tn = normalizeText(t.title || '');
+      return tn === normName || (normName && tn.includes(normName));
+    });
+
+    modal.innerHTML = `
+      <div style="background:#FFFFFF;border-radius:18px;padding:18px 16px 15px;width:min(340px,100%);box-shadow:0 20px 50px rgba(15,23,42,0.28);border:1px solid #E2E8F0;">
+        <div style="font-size:15px;font-weight:900;color:#0F172A;line-height:1.4;margin-bottom:6px;">
+          🧊 「${escapeHtml(item.name)}」を在庫から消しますか？
+        </div>
+        <div style="font-size:12.5px;color:#475569;line-height:1.5;margin-bottom:${alreadyInShopping ? '8px' : '14px'};">
+          買い物リストにも追加するか選んでください。
+        </div>
+        ${alreadyInShopping ? '<div style="font-size:11.5px;font-weight:700;color:#B45309;background:#FEF3C7;border:1px solid #FDE68A;border-radius:10px;padding:6px 10px;margin-bottom:12px;">※ すでに買い物リストに入っています</div>' : ''}
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <button type="button" id="oosAddAndRemoveBtn" style="width:100%;padding:12px 14px;border-radius:12px;border:none;background:linear-gradient(135deg,#059669,#10B981);color:#FFFFFF;font-size:13.5px;font-weight:800;cursor:pointer;box-shadow:0 4px 12px rgba(5,150,105,0.25);">
+            🛒 在庫から消して買い物リストに追加
+          </button>
+          <button type="button" id="oosRemoveOnlyBtn" style="width:100%;padding:11px 14px;border-radius:12px;border:1.5px solid #CBD5E1;background:#F8FAFC;color:#1E293B;font-size:13px;font-weight:800;cursor:pointer;">
+            🧊 在庫から消すだけ（買い物に追加しない）
+          </button>
+          <button type="button" id="oosCancelBtn" style="width:100%;padding:9px 12px;border-radius:10px;border:none;background:transparent;color:#64748B;font-size:12.5px;font-weight:700;cursor:pointer;">
+            キャンセル
+          </button>
+        </div>
+      </div>
+    `;
+    modal.style.display = 'flex';
+
+    const close = () => { modal.style.display = 'none'; };
+    const addBtn = modal.querySelector('#oosAddAndRemoveBtn');
+    const onlyBtn = modal.querySelector('#oosRemoveOnlyBtn');
+    const cancelBtn = modal.querySelector('#oosCancelBtn');
+    if (addBtn) {
+      addBtn.addEventListener('click', () => {
+        close();
+        void markOutOfStockWithAutoTask(item.id, true);
+      });
+    }
+    if (onlyBtn) {
+      onlyBtn.addEventListener('click', () => {
+        close();
+        void markOutOfStockWithAutoTask(item.id, false);
+      });
+    }
+    if (cancelBtn) cancelBtn.addEventListener('click', close);
   }
 
   function openCategoryPickerForItem(item) {
