@@ -7875,7 +7875,7 @@ function pm_normalizeUnit_(rawAmount, rawType) {
 }
 
 function pm_getPriceMemoSheet_(ssOpt) {
-  const ss = ssOpt || getSpreadsheet_();
+  const ss = ssOpt || getOrCreateSpreadsheet_();
   let sh = ss.getSheetByName(SHEET_NAMES.PRICE_MEMO);
   if (!sh) {
     sh = ss.insertSheet(SHEET_NAMES.PRICE_MEMO);
