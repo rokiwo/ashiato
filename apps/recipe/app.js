@@ -2081,7 +2081,37 @@
         if (!opts.silent) showToast('クラウド保存エラー（GAS更新確認）: ' + err.message);
       }
     }
+    renderCatalogTab();
+    renderRecipesTab();
     return localItem;
+  }
+
+  function getRecipeCookStats(recipe) {
+    if (!recipe) return { count: 0, lastDate: '' };
+    const rid = String(recipe.id || '').trim();
+    const normTitle = normalizeText(recipe.title || '');
+    const logs = Array.isArray(state.mealLogs) ? state.mealLogs : [];
+    let count = 0;
+    let lastDate = '';
+    for (let i = 0; i < logs.length; i++) {
+      const m = logs[i];
+      if (!m || m.status === 'planned') continue;
+      const hitId = rid && m.recipeId && String(m.recipeId) === rid;
+      const hitTitle = normTitle && normalizeText(m.title || '') === normTitle;
+      if (hitId || hitTitle) {
+        count++;
+        const d = String(m.date || '').slice(0, 10);
+        if (d && (!lastDate || d > lastDate)) lastDate = d;
+      }
+    }
+    return { count, lastDate };
+  }
+
+  function formatShortMonthDay(ymd) {
+    const s = String(ymd || '').trim();
+    const m = s.match(/^\d{4}-(\d{1,2})-(\d{1,2})/);
+    if (!m) return s;
+    return `${Number(m[1])}/${Number(m[2])}`;
   }
 
   async function toggleMealLogStatusAction(mealId, nextStatus) {
@@ -2093,7 +2123,16 @@
     saveCache();
     renderNavCounts();
     renderMealsTab();
-    showToast(target.status === 'cooked' ? `🍳 「${target.title}」を作った履歴へ記録しました！` : `📅 「${target.title}」を作る予定へ戻しました`);
+    renderCatalogTab();
+    renderRecipesTab();
+    const cnt = target.status === 'cooked'
+      ? getRecipeCookStats({ id: target.recipeId || '', title: target.title || '' }).count
+      : 0;
+    showToast(
+      target.status === 'cooked'
+        ? `🍳 「${target.title}」を作った履歴へ記録しました！${cnt > 0 ? `（通算${cnt}回目）` : ''}`
+        : `📅 「${target.title}」を作る予定へ戻しました`
+    );
     if (isLiveMode()) {
       try {
         await apiPost('toggleMealLogStatus', { id: mealId, status: target.status });
@@ -2113,6 +2152,8 @@
     saveCache();
     renderNavCounts();
     renderMealsTab();
+    renderCatalogTab();
+    renderRecipesTab();
     showToast(`「${target.title}」の記録を削除しました`);
     if (isLiveMode()) {
       try {
@@ -2164,11 +2205,12 @@
       memo: ''
     }, { silent: true });
 
+    const cookCnt = getRecipeCookStats(recipe).count;
     const cleanExtras = Array.isArray(extraTaskNames) ? extraTaskNames.filter(Boolean) : [];
     const totalCount = usedIds.length + cleanExtras.length;
     if (totalCount === 0) {
       closeRecipeSheet();
-      showToast(`🍳 「${recipe.title}」を作った履歴に記録しました！`);
+      showToast(`🍳 「${recipe.title}」を作った履歴に記録しました！${cookCnt > 0 ? `（通算${cookCnt}回目）` : ''}`);
       return;
     }
 
@@ -2196,10 +2238,11 @@
     saveCache();
     closeRecipeSheet();
     renderAll();
+    const cntSuffix = cookCnt > 0 ? `（通算${cookCnt}回目）` : '';
     showToast(
       addToTask
-        ? `${totalCount}品を更新＆買い物リストに追加しました`
-        : `${usedIds.length}品を「なし」にしました（買い物は追加なし）`
+        ? `🍳 ${totalCount}品を更新＆買い物リストに追加しました${cntSuffix}`
+        : `🍳 ${usedIds.length}品を「なし」にしました（買い物は追加なし）${cntSuffix}`
     );
 
     if (!isLiveMode()) return;
@@ -2390,6 +2433,7 @@
           ? (missingSeasonings.length > 0 ? 'あと1品(調味なし)' : 'あと1品')
           : (missing.length > 0 ? `不足${missing.length}品` : '');
     const stars = recipe.rating ? '★'.repeat(Math.min(5, Number(recipe.rating))) : '';
+    const cookStats = getRecipeCookStats(recipe);
     const info = resolveRecipePhotoInfo(recipe);
     const emoji = escapeHtml(recipe.emoji || '🍳');
 
@@ -2406,6 +2450,7 @@
       <div class="grid-photo-wrap">
         ${imgHtml}
         ${tagText ? `<span class="grid-badge-overlay ${kind}">${tagText}</span>` : ''}
+        ${cookStats.count > 0 ? `<span class="grid-cook-badge">🍳 ${cookStats.count}回</span>` : ''}
         <button type="button" class="grid-fav-overlay ${recipe.isFavorite ? 'active' : 'inactive'}" aria-label="お気に入り切替">${recipe.isFavorite ? '❤️' : '🤍'}</button>
       </div>
       <div class="grid-card-body">
@@ -2444,6 +2489,7 @@
           : `不足${missing.length}品`;
     const metaParts = [recipe.category, recipe.cookTime, recipe.servings].filter(Boolean);
     const stars = recipe.rating ? '★'.repeat(Math.min(5, Number(recipe.rating))) : '';
+    const cookStats = getRecipeCookStats(recipe);
     const fav = recipe.isFavorite ? ' ❤️' : '';
 
     const card = document.createElement('article');
@@ -2458,7 +2504,12 @@
             <span class="status-tag ${kind}">${tagText}</span>
           </div>
           <div class="recipe-meta">${escapeHtml(metaParts.join(' ・ '))}</div>
-          ${stars ? `<div class="recipe-stars">${stars}</div>` : ''}
+          ${(stars || cookStats.count > 0) ? `
+            <div class="recipe-card-sub-row">
+              ${stars ? `<span class="recipe-stars">${stars}</span>` : ''}
+              ${cookStats.count > 0 ? `<span class="cook-count-pill">🍳 ${cookStats.count}回作った</span>` : ''}
+            </div>
+          ` : ''}
         </div>
       </div>
     `;
@@ -2585,7 +2636,7 @@
     const metaEl = document.getElementById('catalogMeta');
     if (!catBar || !container || !metaEl) return;
 
-    const categories = ['すべて', '❤️ お気に入り', '主菜', '副菜', '汁物', 'ご飯・麺', 'スイーツ'];
+    const categories = ['すべて', '🍳 作った順', '❤️ お気に入り', '主菜', '副菜', '汁物', 'ご飯・麺', 'スイーツ'];
     const extras = [...new Set(state.recipes.map(r => r.category).filter(c => c && !categories.includes(c)))];
     const allCats = categories.concat(extras);
     if (!allCats.includes(catalogCategory)) catalogCategory = 'すべて';
@@ -2609,9 +2660,11 @@
     });
 
     const q = normalizeText((document.getElementById('catalogSearchInput') || {}).value || '');
-    const filtered = state.recipes.filter(r => {
+    let filtered = state.recipes.filter(r => {
       if (catalogCategory === '❤️ お気に入り') {
         if (!r.isFavorite) return false;
+      } else if (catalogCategory === '🍳 作った順') {
+        if (getRecipeCookStats(r).count <= 0) return false;
       } else if (catalogCategory !== 'すべて' && r.category !== catalogCategory) {
         return false;
       }
@@ -2625,6 +2678,16 @@
       });
       return inTitle || inTags || inIng;
     });
+
+    if (catalogCategory === '🍳 作った順') {
+      filtered = filtered.slice().sort((a, b) => {
+        const sa = getRecipeCookStats(a);
+        const sb = getRecipeCookStats(b);
+        if (sb.count !== sa.count) return sb.count - sa.count;
+        if (sb.lastDate !== sa.lastDate) return String(sb.lastDate).localeCompare(String(sa.lastDate));
+        return (Number(b.rating) || 0) - (Number(a.rating) || 0);
+      });
+    }
 
     const activeMoodObj = RECIPE_MOODS.find(m => m.id === recipeMoodFilter);
     const moodMetaText = activeMoodObj && activeMoodObj.id !== 'all' ? ` ／ 気分: ${activeMoodObj.label}` : '';
@@ -3238,6 +3301,14 @@
       `
       : `<div class="recipe-ready-banner">✅ 必要な食材・調味料はすべて揃っています！</div>`;
 
+    const cookStats = getRecipeCookStats(currentRecipe);
+    const cookStatsHtml = cookStats.count > 0
+      ? `<div class="recipe-cook-stats-bar">
+           <span>🍳 作った回数：<strong>${cookStats.count}回</strong></span>
+           ${cookStats.lastDate ? `<span class="cook-last-date">前回 ${escapeHtml(formatShortMonthDay(cookStats.lastDate))}</span>` : ''}
+         </div>`
+      : `<div class="recipe-cook-stats-bar is-zero"><span>🍳 まだ作った記録がありません</span></div>`;
+
     body.innerHTML = `
       ${renderPhotoBoxHtml(currentRecipe, 'recipe-hero')}
       <div class="recipe-meta" style="margin-bottom:6px">${escapeHtml([currentRecipe.category, currentRecipe.cookTime, currentRecipe.servings].filter(Boolean).join(' ・ '))}</div>
@@ -3253,6 +3324,7 @@
           <button type="button" class="detail-mini-btn danger-btn" id="detailDeleteRecipeBtn">🗑️ 削除</button>
         </div>
       </div>
+      ${cookStatsHtml}
       ${memoHtml}
       ${missingSummaryHtml}
       <h3 class="recipe-section-title" style="margin-top:8px;">🧺 材料（タップで準備チェック）</h3>

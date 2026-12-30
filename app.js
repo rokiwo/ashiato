@@ -7,7 +7,7 @@
   const DEFAULT_PROD_GAS_URL = 'https://script.google.com/macros/s/AKfycbyY3xqAnhJdvk9gd8Tf1ZU36cp_764ChF9tW7ZGlg8jK5a6y8-9Ssi4EcfB5UfA_dfBCQ/exec';
   const DEFAULT_PROD_PASS = 'yutosaya';
   const DEFAULT_SPLASH_MSG = '今日も一日お疲れ様💕';
-  const GAS_REFRESH_COOLDOWN_MS = 10000;
+  const GAS_REFRESH_COOLDOWN_MS = 30000;
 
   let currentTab = 'home';
   let currentHomeSub = 'today';
@@ -329,7 +329,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.33',
+      version: 'v8.4.34',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -352,7 +352,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v8.4.33',
+      version: 'v8.4.34',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -3500,7 +3500,7 @@
   async function drainSayaGoogleTodoIfConfigured(forceDrain = false) {
     const now = Date.now();
     if (sayaDrainInFlight) return 0;
-    if (!forceDrain && lastSayaDrainAt && (now - lastSayaDrainAt) < 15000) return 0;
+    if (!forceDrain && lastSayaDrainAt && (now - lastSayaDrainAt) < 55000) return 0;
     sayaDrainInFlight = true;
     lastSayaDrainAt = now;
     try {
@@ -3910,8 +3910,8 @@
     }
   }
 
-  const SHOPPING_FAST_POLL_MS = 15000;
-  const SHOPPING_FAST_SYNC_COOLDOWN_MS = 4000;
+  const SHOPPING_FAST_POLL_MS = 60000;
+  const SHOPPING_FAST_SYNC_COOLDOWN_MS = 15000;
   let shoppingFastPollTimer = null;
   let lastFastShoppingSyncAt = 0;
   let shoppingSyncBusyTimer = null;
@@ -6452,22 +6452,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=8.4.33',
+        url: './gas/ashiato_main_gas.gs?v=8.4.34',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=8.4.33',
+        url: './gas/paircal_sync_gas.gs?v=8.4.34',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=8.4.33',
+        url: './gas/paircal_gemini_unified_skill.md?v=8.4.34',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.33',
+        url: './gas/ashiato_personal_backup_gas.gs?v=8.4.34',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }
