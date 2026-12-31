@@ -3143,3 +3143,99 @@ html.is-android .hub-modal {
   font-weight: 800;
 }
 
+/* =========================================================
+   ⛩️ ホーム：御朱印めぐり（Geminiで調べてそのまま登録）カード
+   ========================================================= */
+.dash-goshuin-card {
+  border: 1.5px solid #FDE68A;
+  background: linear-gradient(180deg, #FFFDF7 0%, #FFFFFF 55%);
+}
+
+.dash-goshuin-stat {
+  font-size: 12px;
+  font-weight: 800;
+  color: #78350F;
+  margin: -2px 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dash-goshuin-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 11px;
+  height: 40px;
+  border-radius: 11px;
+  background: #FFFFFF;
+  border: 1.5px solid #E2E8F0;
+  margin-bottom: 9px;
+}
+
+.dash-goshuin-input-wrap:focus-within {
+  border-color: #B91C1C;
+  box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.1);
+}
+
+.dash-goshuin-input-ico {
+  font-size: 13px;
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+
+.dash-goshuin-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 700;
+  color: #0F172A;
+  outline: none;
+}
+
+.dash-goshuin-input::placeholder {
+  color: #94A3B8;
+  font-weight: 600;
+}
+
+.dash-goshuin-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.dash-goshuin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 11px 8px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.dash-goshuin-btn:active {
+  transform: scale(0.97);
+}
+
+.dash-goshuin-btn-primary {
+  border: 1px solid #B91C1C;
+  background: linear-gradient(135deg, #B91C1C 0%, #991B1B 100%);
+  color: #FFFBEB;
+  box-shadow: 0 4px 12px rgba(185, 28, 28, 0.22);
+}
+
+.dash-goshuin-btn-secondary {
+  border: 1.5px solid #D97706;
+  background: #FFFBEB;
+  color: #92400E;
+}
+
+

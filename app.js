@@ -329,7 +329,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v9.0.3',
+      version: 'v9.0.4',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -352,7 +352,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v9.0.3',
+      version: 'v9.0.4',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -3177,9 +3177,10 @@
     const statusPill = document.getElementById('dashFridgeStatusPill');
     const countText = document.getElementById('dashFridgeCountText');
 
-    // 速-1：ローカルキャッシュから0.01秒で在庫数＆今日作る予定を先出し表示
+    // 速-1：ローカルキャッシュから0.01秒で在庫数＆今日作る予定＆御朱印件数を先出し表示
     renderFridgeCountFromCache();
     void renderTodayPlannedMealsCard();
+    void renderHomeGoshuinCardStats();
 
     // 速-2：30秒クールダウンでタブ往復ごとのムダなGAS再通信をカット
     const now = Date.now();
@@ -4886,6 +4887,8 @@
     } else if (msg.type === 'life-hub:recipe-ready') {
       frameReady.recipe = true;
       flushPendingMessages('recipe');
+    } else if (msg.type === 'life-hub:goshuin-data-changed') {
+      void renderHomeGoshuinCardStats();
     } else if (msg.type === 'life-hub:open-receipt') {
       switchTab('receipt');
     } else if (msg.type === 'life-hub:open-home') {
@@ -5187,11 +5190,27 @@
     const goshuinBtn = document.getElementById('hubGoshuinBtn');
     const goshuinBackBtn = document.getElementById('hubGoshuinBackBtn');
 
-    function openGoshuinOverlay() {
+    function openGoshuinOverlay(opts = {}) {
       if (!goshuinOverlay) return;
-      if (goshuinFrame && !goshuinFrame.getAttribute('src')) {
-        const target = goshuinFrame.getAttribute('data-src') || './apps/goshuin/index.html?v=9.0.3';
-        goshuinFrame.setAttribute('src', target);
+      const wantImport = Boolean(opts && opts.openImport);
+      if (goshuinFrame) {
+        const curSrc = goshuinFrame.getAttribute('src');
+        if (!curSrc) {
+          const base = goshuinFrame.getAttribute('data-src') || './apps/goshuin/index.html?v=9.0.4';
+          const target = wantImport
+            ? (base.includes('?') ? `${base}&openImport=1` : `${base}?openImport=1`)
+            : base;
+          goshuinFrame.setAttribute('src', target);
+        } else if (wantImport) {
+          try {
+            if (goshuinFrame.contentWindow) {
+              goshuinFrame.contentWindow.postMessage(
+                { type: 'ashiato:open-goshuin-import' },
+                window.location.origin
+              );
+            }
+          } catch (ignore) {}
+        }
       }
       goshuinOverlay.hidden = false;
       try {
@@ -5202,22 +5221,120 @@
     function closeGoshuinOverlay(fromPopState) {
       if (!goshuinOverlay || goshuinOverlay.hidden) return;
       goshuinOverlay.hidden = true;
+      void renderHomeGoshuinCardStats();
       if (!fromPopState && history.state && history.state.hubGoshuinOpen) {
         try { history.back(); } catch (ignore) {}
       }
     }
 
     if (goshuinBtn) {
-      goshuinBtn.addEventListener('click', openGoshuinOverlay);
+      goshuinBtn.addEventListener('click', () => openGoshuinOverlay());
     }
     if (goshuinBackBtn) {
       goshuinBackBtn.addEventListener('click', () => closeGoshuinOverlay(false));
+    }
+    const dashOpenGoshuinLink = document.getElementById('dashOpenGoshuinLink');
+    if (dashOpenGoshuinLink) {
+      dashOpenGoshuinLink.addEventListener('click', () => openGoshuinOverlay());
+    }
+    const homeGoshuinAskBtn = document.getElementById('homeGoshuinAskGeminiBtn');
+    if (homeGoshuinAskBtn) {
+      homeGoshuinAskBtn.addEventListener('click', () => { void handleHomeGoshuinAskGemini(); });
+    }
+    const homeGoshuinCondInput = document.getElementById('homeGoshuinConditionInput');
+    if (homeGoshuinCondInput) {
+      homeGoshuinCondInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.isComposing) {
+          e.preventDefault();
+          void handleHomeGoshuinAskGemini();
+        }
+      });
+    }
+    const homeGoshuinImportBtn = document.getElementById('homeGoshuinImportBtn');
+    if (homeGoshuinImportBtn) {
+      homeGoshuinImportBtn.addEventListener('click', () => openGoshuinOverlay({ openImport: true }));
     }
     window.addEventListener('popstate', () => {
       if (goshuinOverlay && !goshuinOverlay.hidden) {
         closeGoshuinOverlay(true);
       }
     });
+  }
+
+  // =========================================================
+  // ⛩️ ホーム：御朱印めぐり（件数サマリー ＋ Geminiで調べて即登録）
+  // =========================================================
+  async function renderHomeGoshuinCardStats() {
+    const statEl = document.getElementById('dashGoshuinStatText');
+    if (!statEl || typeof indexedDB === 'undefined') return;
+    try {
+      const db = await openGoshuinDbForWrite();
+      if (!db) return;
+      try {
+        const readAll = (storeName) => new Promise((resolve) => {
+          if (!db.objectStoreNames.contains(storeName)) { resolve([]); return; }
+          try {
+            const tx = db.transaction(storeName, 'readonly');
+            const req = tx.objectStore(storeName).getAll();
+            req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+            req.onerror = () => resolve([]);
+          } catch (ignore) {
+            resolve([]);
+          }
+        });
+        const [visits, favorites] = await Promise.all([readAll('visits'), readAll('favorites')]);
+        const visitedCount = visits.filter((v) => v && v.visited).length;
+        const favCount = favorites.length;
+        statEl.textContent = `⛩️ 参拝済 ${visitedCount}社寺 ・ ★行きたい ${favCount}件`;
+      } finally {
+        try { db.close(); } catch (ignore) {}
+      }
+    } catch (ignore) {}
+  }
+
+  function buildHomeGoshuinGeminiPrompt(conditionText = '') {
+    const cond = String(conditionText || '').trim();
+    const condBlock = cond ? `【調べる条件】\n${cond}` : '【調べる条件】\n';
+    return [
+      '行きたい神社・お寺を調べて、「御朱印めぐりアプリ」へ1タップで取り込める形式で出力してください。',
+      '',
+      '【出力ルール】',
+      '・ゴール・成功の判定方法・理由・代替案・失敗しやすい点などの形式的なテンプレ見出しや長い前置きは一切書かず、スマホで読みやすく簡潔に案内してください。',
+      '・もし下の【調べる条件】が空欄のときは、長い説明はせず「どのエリア・条件で探しますか？（例：〇〇市周辺で5件、駐車場あり、切り絵御朱印など）」と1〜2行だけ短く聞いてください。',
+      '・条件があるときは、各社寺の特徴を簡潔に案内したあと、末尾に必ず以下の ```text コードブロックを1つだけ出力してください（枠内に太字や余計な説明は混ぜないこと）。',
+      '・各行は「- 正式名称 | 神社 または お寺 | 都道府県からの正確な住所 | 緯度,経度 | 行く前メモ（受付時間・駐車場・限定御朱印など）」の形式にしてください（緯度経度が不確かな場合は空欄 `| |` でOK）。',
+      '',
+      '```text',
+      '# [御朱印マップ]',
+      '- 出雲大社 | 神社 | 島根県出雲市大社町杵築東195 | 35.4019,132.6855 | 受付8:30-16:30 / 無料駐車場あり',
+      '```',
+      '',
+      condBlock
+    ].join('\n');
+  }
+
+  async function handleHomeGoshuinAskGemini() {
+    const input = document.getElementById('homeGoshuinConditionInput');
+    const cond = String(input ? input.value : '').trim();
+    const promptText = buildHomeGoshuinGeminiPrompt(cond);
+    const copied = await copyHubClipboardText(promptText);
+    const geminiUrl = 'https://gemini.google.com/app';
+    let opened = null;
+    try {
+      opened = window.open(geminiUrl, '_blank', 'noopener');
+    } catch (ignore) {}
+
+    if (copied) {
+      const msg = cond
+        ? '✨ 条件入り御朱印プロンプトをコピーしました！Geminiに貼ってそのまま送信してください'
+        : '✨ 御朱印プロンプトをコピーしました！条件を書き足して送信してください';
+      showToast(msg);
+      if (!opened) {
+        try { window.location.href = geminiUrl; } catch (ignore) {}
+      }
+    } else {
+      showToast('⚠️ コピーに失敗しました。もう一度タップしてください');
+    }
   }
 
   // =========================================================
@@ -7164,22 +7281,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=9.0.3',
+        url: './gas/ashiato_main_gas.gs?v=9.0.4',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=9.0.3',
+        url: './gas/paircal_sync_gas.gs?v=9.0.4',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=9.0.3',
+        url: './gas/paircal_gemini_unified_skill.md?v=9.0.4',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=9.0.3',
+        url: './gas/ashiato_personal_backup_gas.gs?v=9.0.4',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }

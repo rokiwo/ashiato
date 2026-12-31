@@ -465,6 +465,32 @@ function AppContent({ activeTab, setActiveTab }) {
     }
   }, [activeTab, filterType, isCoupleConnected]);
 
+  // あしあとホームからの「結果を貼って登録」ダイレクト起動（初回クエリ & postMessage両対応）
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('openImport') === '1') {
+        setIsGeminiImportOpen(true);
+        params.delete('openImport');
+        const nextQuery = params.toString();
+        const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash || ''}`;
+        window.history.replaceState(null, '', nextUrl);
+      }
+    } catch {
+      // ignore
+    }
+
+    const onParentMessage = (ev) => {
+      if (ev.origin && ev.origin !== window.location.origin) return;
+      const msg = ev && ev.data;
+      if (msg && msg.type === 'ashiato:open-goshuin-import') {
+        setIsGeminiImportOpen(true);
+      }
+    };
+    window.addEventListener('message', onParentMessage);
+    return () => window.removeEventListener('message', onParentMessage);
+  }, []);
+
   const handleQuickSyncCouple = useCallback(async () => {
     if (!getSavedCouplePasscode()) return { ok: false, skipped: true };
     const res = await syncCoupleGoshuinData();
@@ -934,6 +960,13 @@ function AppContent({ activeTab, setActiveTab }) {
             setActiveTab('concierge');
             if (prefecture) {
               setSelectedMapPrefecture(prefecture);
+            }
+            try {
+              if (window.parent && window.parent !== window) {
+                window.parent.postMessage({ type: 'life-hub:goshuin-data-changed' }, window.location.origin);
+              }
+            } catch {
+              // ignore
             }
           }}
         />
