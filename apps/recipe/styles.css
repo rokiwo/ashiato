@@ -1859,9 +1859,10 @@ body.modal-open {
 
 .cook-ing-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 5px 10px;
   padding: 9px 11px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1869,6 +1870,7 @@ body.modal-open {
   font-size: 0.9rem;
   cursor: pointer;
   transition: opacity 0.15s ease;
+  overflow: hidden;
 }
 
 .cook-ing-row.checked {
@@ -1878,14 +1880,19 @@ body.modal-open {
 
 .cook-ing-left {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
+  flex: 1 1 140px;
   min-width: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .cook-ing-dot {
   width: 18px;
   height: 18px;
+  margin-top: 1px;
   border-radius: 5px;
   border: 1.5px solid #d6d3d1;
   background: #fff;
@@ -1903,16 +1910,25 @@ body.modal-open {
 }
 
 .cook-ing-right {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
 }
 
 .ing-amount {
   font-size: 0.8rem;
   color: var(--text-muted);
   font-weight: 600;
+  min-width: 0;
+  line-height: 1.4;
+  text-align: right;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ing-status {
@@ -1920,6 +1936,8 @@ body.modal-open {
   font-weight: 800;
   padding: 2px 8px;
   border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .ing-status.in {
@@ -2842,7 +2860,14 @@ html.hub-embed #settingsForm {
 
 .recipe-detail-footer-row {
   display: grid;
-  grid-template-columns: 1fr 1.35fr;
+  grid-template-columns: 1fr 1.18fr;
   gap: 8px;
+}
+
+.recipe-detail-footer-row > button {
+  font-size: 0.78rem;
+  padding: 11px 6px;
+  white-space: nowrap;
+  min-width: 0;
 }
 

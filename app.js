@@ -329,7 +329,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v9.0.2',
+      version: 'v9.0.3',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -352,7 +352,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v9.0.2',
+      version: 'v9.0.3',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -5190,7 +5190,7 @@
     function openGoshuinOverlay() {
       if (!goshuinOverlay) return;
       if (goshuinFrame && !goshuinFrame.getAttribute('src')) {
-        const target = goshuinFrame.getAttribute('data-src') || './apps/goshuin/index.html?v=9.0.2';
+        const target = goshuinFrame.getAttribute('data-src') || './apps/goshuin/index.html?v=9.0.3';
         goshuinFrame.setAttribute('src', target);
       }
       goshuinOverlay.hidden = false;
@@ -7164,22 +7164,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=9.0.2',
+        url: './gas/ashiato_main_gas.gs?v=9.0.3',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=9.0.2',
+        url: './gas/paircal_sync_gas.gs?v=9.0.3',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=9.0.2',
+        url: './gas/paircal_gemini_unified_skill.md?v=9.0.3',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=9.0.2',
+        url: './gas/ashiato_personal_backup_gas.gs?v=9.0.3',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }
