@@ -329,7 +329,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v9.0.4',
+      version: 'v9.0.5',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -352,7 +352,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v9.0.4',
+      version: 'v9.0.5',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -4215,18 +4215,119 @@
     return priceMemoFetchInFlight;
   }
 
+  let activePriceCategory = '';
+  const PRICE_MEMO_CAT_ORDER = [
+    { id: 'meat', label: '🥩 肉' },
+    { id: 'fish', label: '🐟 魚介' },
+    { id: 'veg', label: '🥬 野菜・果物' },
+    { id: 'dairy', label: '🥛 卵・乳・大豆' },
+    { id: 'staple', label: '🍚 主食・パン・麺' },
+    { id: 'seasoning', label: '🧂 調味料・油' },
+    { id: 'drink', label: '🥤 飲料・お菓子' },
+    { id: 'daily', label: '🧻 日用品' },
+    { id: 'other', label: '📦 その他' }
+  ];
+
+  function mapFridgeCategoryToPriceCat(rawCat) {
+    const c = String(rawCat || '').trim();
+    if (!c) return '';
+    if (c.includes('肉')) return 'meat';
+    if (c.includes('魚')) return 'fish';
+    if (c.includes('野菜') || c.includes('きのこ') || c.includes('果物')) return 'veg';
+    if (c.includes('卵') || c.includes('乳') || c.includes('大豆')) return 'dairy';
+    if (c.includes('主食') || c.includes('パン') || c.includes('麺')) return 'staple';
+    if (c.includes('調味') || c.includes('油')) return 'seasoning';
+    return '';
+  }
+
+  function inferPriceMemoCategory(group, fridgeCatMap) {
+    if (fridgeCatMap && fridgeCatMap.has(group.key)) {
+      const mapped = fridgeCatMap.get(group.key);
+      if (mapped) return mapped;
+    }
+    const sample = [group.displayName].concat(
+      (group.entries || []).slice(0, 2).map((e) => `${e.name || ''} ${e.receiptText || ''}`)
+    ).join(' ');
+    const norm = normalizePriceSearchText(sample);
+    if (/(豚|鶏|鳥|牛|ひき肉|挽肉|ﾐﾝﾁ|みんち|ﾍﾞｰｺﾝ|べーこん|ｳｲﾝﾅｰ|ういんなー|ﾊﾑ|はむ|ｿｰｾｰｼﾞ|そーせーじ|もも肉|むね肉|ささみ|豚ﾊﾞﾗ|豚こま|豚ろーす)/.test(norm)) return 'meat';
+    if (/(鮭|さけ|しゃけ|さば|鯖|あじ|ぶり|まぐろ|えび|海老|いか|たこ|しらす|ちくわ|かまぼこ|つな|ﾂﾅ|魚|刺身|干物|かにかま)/.test(norm)) return 'fish';
+    if (/(卵|たまご|牛乳|みるく|よーぐると|ちーず|ばたー|豆腐|とうふ|納豆|なっとう|油揚げ|厚揚げ|豆乳|生くりーむ|まーがりん|ちーず)/.test(norm)) return 'dairy';
+    if (/(玉ねぎ|たまねぎ|きゃべつ|にんじん|人参|じゃがいも|もやし|とまと|きゅうり|ほうれん草|小松菜|ねぎ|白菜|大根|れたす|ぶろっこりー|ぴーまん|なす|かぼちゃ|ごぼう|れんこん|きのこ|しめじ|えのき|まいたけ|しいたけ|りんご|ばなな|みかん|いちご|ぶどう|きうい|なし|もも|野菜|さらだ)/.test(norm)) return 'veg';
+    if (/(米|こめ|ぱん|食ぱん|うどん|そば|ぱすた|すぱげってぃ|らーめん|焼きそば|餅|もち|おーとみーる|小麦粉|薄力粉|強力粉|しりある|ぐらのーら|中華麺)/.test(norm)) return 'staple';
+    if (/(醤油|しょうゆ|みそ|味噌|砂糖|塩|酢|みりん|料理酒|めんつゆ|まよねーず|けちゃっぷ|そーす|どれっしんぐ|油|おりーぶおいる|ごま油|だし|こんそめ|かれーるー|しちゅー|わさび|からし|しょうが|にんにく|こしょう|ぽん酢|焼肉のたれ|つゆ)/.test(norm)) return 'seasoning';
+    if (/(お茶|緑茶|麦茶|こーひー|紅茶|水|炭酸|じゅーす|びーる|ちゅーはい|ちょこ|くっきー|ぽてとちっぷす|あいす|菓子|すなっく|せんべい|ぐみ|きゃんでぃ|けーき|ぷりん|ぜりー|飲料)/.test(norm)) return 'drink';
+    if (/(といれっとぺーぱー|てぃっしゅ|洗剤|柔軟剤|しゃんぷー|りんす|こんでぃしょなー|ぼでぃそーぷ|歯磨き|歯ぶらし|らっぷ|あるみほいる|ごみ袋|ゴミ袋|すぽんじ|きっちんぺーぱー|電池|ますく|うぇっとてぃっしゅ|漂白剤|おむつ|石鹸|せっけん|はんどそーぷ|消臭|除菌|入浴剤|日用品)/.test(norm)) return 'daily';
+    return 'other';
+  }
+
   function renderHomePriceMemoCard() {
     const listEl = document.getElementById('homePriceList');
     const moreBtn = document.getElementById('homePriceShowMoreBtn');
     const searchEl = document.getElementById('homePriceSearchInput');
+    const catBarEl = document.getElementById('homePriceCatBar');
+    const countBadgeEl = document.getElementById('homePriceCountBadge');
     if (!listEl) return;
 
     const rawQ = String((searchEl && searchEl.value) || '').trim();
     const normQ = normalizePriceSearchText(rawQ);
     const allGroups = groupPriceMemos(cachedPriceMemos);
 
+    if (countBadgeEl) {
+      if (allGroups.length > 0) {
+        countBadgeEl.hidden = false;
+        countBadgeEl.textContent = `${allGroups.length}品`;
+      } else {
+        countBadgeEl.hidden = true;
+      }
+    }
+
     if (allGroups.length === 0) {
-      listEl.innerHTML = '<div class="dash-muted" style="padding:6px 2px;">レシートを読み込むか「＋ 記録」で底値・価格推移が自動で貯まります</div>';
+      if (catBarEl) {
+        catBarEl.hidden = true;
+        catBarEl.innerHTML = '';
+      }
+      listEl.innerHTML = '<div class="dash-muted" style="padding:4px 2px;">レシートを読み込むか「＋ 記録」で底値・価格推移が自動で貯まります</div>';
+      if (moreBtn) moreBtn.hidden = true;
+      return;
+    }
+
+    // 冷蔵庫マスタからカテゴリ照合マップを構築
+    const fridgeCatMap = new Map();
+    try {
+      const inv = readBestCachedFridgeInventory();
+      if (Array.isArray(inv)) {
+        inv.forEach((it) => {
+          if (!it || !it.name) return;
+          const mapped = mapFridgeCategoryToPriceCat(it.category);
+          if (mapped) fridgeCatMap.set(normalizePriceItemKey(it.name), mapped);
+        });
+      }
+    } catch (ignore) {}
+
+    const catCounts = {};
+    allGroups.forEach((g) => {
+      g._catId = inferPriceMemoCategory(g, fridgeCatMap);
+      catCounts[g._catId] = (catCounts[g._catId] || 0) + 1;
+    });
+
+    if (activePriceCategory && !catCounts[activePriceCategory]) {
+      activePriceCategory = '';
+    }
+
+    if (catBarEl) {
+      const chips = PRICE_MEMO_CAT_ORDER
+        .filter((c) => catCounts[c.id] > 0)
+        .map((c) => {
+          const isAct = !normQ && activePriceCategory === c.id;
+          return `<button type="button" class="home-price-cat-chip${isAct ? ' active' : ''}" data-price-cat="${c.id}"><span>${c.label}</span><span class="home-price-cat-cnt">${catCounts[c.id]}</span></button>`;
+        });
+      catBarEl.innerHTML = chips.join('');
+      catBarEl.hidden = chips.length === 0;
+    }
+
+    // 普段（未検索 ＆ カテゴリ未選択）は一覧を出さず超スッキリ省スペース表示
+    if (!normQ && !activePriceCategory) {
+      listEl.innerHTML = '<div class="home-price-idle-hint">検索するか上のカテゴリをタップすると底値・価格推移を表示します</div>';
       if (moreBtn) moreBtn.hidden = true;
       return;
     }
@@ -4241,17 +4342,15 @@
             normalizePriceSearchText(e.name).includes(normQ)
           ));
         })
-      : allGroups;
+      : allGroups.filter((g) => g._catId === activePriceCategory);
 
     if (filtered.length === 0) {
-      listEl.innerHTML = `<div class="dash-muted" style="padding:6px 2px;">「${escapeHtml(rawQ)}」の価格履歴はまだありません</div>`;
+      listEl.innerHTML = `<div class="dash-muted" style="padding:4px 2px;">「${escapeHtml(rawQ)}」の価格履歴はまだありません</div>`;
       if (moreBtn) moreBtn.hidden = true;
       return;
     }
 
-    const limit = (normQ || homePriceShowAll) ? filtered.length : 5;
-    const shown = filtered.slice(0, limit);
-    listEl.innerHTML = shown.map((g) => {
+    listEl.innerHTML = filtered.map((g) => {
       const b = g.bestPrimary;
       const latest = g.latest;
       const bestMain = (g.hasUnitComparable && b._unit.hasUnit)
@@ -4281,11 +4380,9 @@
     }).join('');
 
     if (moreBtn) {
-      if (!normQ && filtered.length > 5) {
+      if (!normQ && activePriceCategory) {
         moreBtn.hidden = false;
-        moreBtn.textContent = homePriceShowAll
-          ? '折りたたむ ▲'
-          : `すべての品目を見る（全 ${filtered.length} 品） ›`;
+        moreBtn.textContent = 'リストを閉じる ▲';
       } else {
         moreBtn.hidden = true;
       }
@@ -5196,7 +5293,7 @@
       if (goshuinFrame) {
         const curSrc = goshuinFrame.getAttribute('src');
         if (!curSrc) {
-          const base = goshuinFrame.getAttribute('data-src') || './apps/goshuin/index.html?v=9.0.4';
+          const base = goshuinFrame.getAttribute('data-src') || './apps/goshuin/index.html?v=9.0.5';
           const target = wantImport
             ? (base.includes('?') ? `${base}&openImport=1` : `${base}?openImport=1`)
             : base;
@@ -6503,14 +6600,27 @@
     const homePriceSearchInput = document.getElementById('homePriceSearchInput');
     if (homePriceSearchInput) {
       homePriceSearchInput.addEventListener('input', () => {
-        homePriceShowAll = false;
+        if (homePriceSearchInput.value.trim()) activePriceCategory = '';
+        renderHomePriceMemoCard();
+      });
+    }
+    const homePriceCatBar = document.getElementById('homePriceCatBar');
+    if (homePriceCatBar) {
+      homePriceCatBar.addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-price-cat]');
+        if (!chip) return;
+        const catId = chip.dataset.priceCat || '';
+        if (homePriceSearchInput && homePriceSearchInput.value) {
+          homePriceSearchInput.value = '';
+        }
+        activePriceCategory = (activePriceCategory === catId) ? '' : catId;
         renderHomePriceMemoCard();
       });
     }
     const homePriceShowMoreBtn = document.getElementById('homePriceShowMoreBtn');
     if (homePriceShowMoreBtn) {
       homePriceShowMoreBtn.addEventListener('click', () => {
-        homePriceShowAll = !homePriceShowAll;
+        activePriceCategory = '';
         renderHomePriceMemoCard();
       });
     }
@@ -7281,22 +7391,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=9.0.4',
+        url: './gas/ashiato_main_gas.gs?v=9.0.5',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=9.0.4',
+        url: './gas/paircal_sync_gas.gs?v=9.0.5',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=9.0.4',
+        url: './gas/paircal_gemini_unified_skill.md?v=9.0.5',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=9.0.4',
+        url: './gas/ashiato_personal_backup_gas.gs?v=9.0.5',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }

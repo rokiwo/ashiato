@@ -3238,4 +3238,75 @@ html.is-android .hub-modal {
   color: #92400E;
 }
 
+.home-price-count-badge {
+  font-size: 11px;
+  font-weight: 800;
+  color: #0F766E;
+  background: #F0FDFA;
+  border: 1px solid #CCFBF1;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.home-price-cat-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0 4px;
+  margin-bottom: 4px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.home-price-cat-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.home-price-cat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1.5px solid #E2E8F0;
+  background: #F8FAFC;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.12s ease;
+}
+
+.home-price-cat-chip.active {
+  background: #0F766E;
+  border-color: #0F766E;
+  color: #FFFFFF;
+  box-shadow: 0 3px 10px rgba(15, 118, 110, 0.22);
+}
+
+.home-price-cat-cnt {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  color: inherit;
+}
+
+.home-price-cat-chip.active .home-price-cat-cnt {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.home-price-idle-hint {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748B;
+  padding: 2px 2px 0;
+}
+
+
 

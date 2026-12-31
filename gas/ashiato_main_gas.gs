@@ -3783,6 +3783,10 @@ function analyzeReceiptsBatch_(rawImages, rawOwner) {
       });
 
     const dupKey = buildDuplicateKey_(dateStr, storeName, receiptTotal);
+    const imgIndex = (typeof r.imageIndex === 'number' && r.imageIndex >= 0 && r.imageIndex < images.length)
+      ? Math.floor(r.imageIndex)
+      : (idx < images.length ? idx : 0);
+    const stagedFileId = rcptDrive_stageImage_(images[imgIndex], owner, idx);
     return {
       receiptId: 'rcpt_' + idx + '_' + Date.now().toString(36),
       date: dateStr,
@@ -3795,7 +3799,9 @@ function analyzeReceiptsBatch_(rawImages, rawOwner) {
       isDuplicate: Boolean(dupKey && dupKeys[dupKey]),
       kakeiboEntries: kakeiboEntries,
       fridgeItems: fridgeItems,
-      priceItems: priceItems
+      priceItems: priceItems,
+      receiptDriveFileId: stagedFileId,
+      receiptArchived: false
     };
   });
 
@@ -4013,6 +4019,10 @@ function deleteReceiptBatch_(batchId, rawOwner) {
         if (String(vals[i][0] || '').trim() !== id) continue;
         const rowOwner = normalizeReceiptOwner_(vals[i][6]);
         if (rowOwner && rowOwner !== owner) throw new Error('別の利用者のデータは削除できません。');
+        try {
+          const batchDataObj = JSON.parse(String(vals[i][4] || '{}'));
+          rcptDrive_trashStagedFiles_(batchDataObj);
+        } catch (ignore) {}
         sheet.getRange(i + 2, 3, 1, 2).setValues([[nowIso_(), 'deleted']]);
         SpreadsheetApp.flush();
         return { deleted: true, batchId: id };
@@ -4211,6 +4221,37 @@ function commitReceiptBatch_(batchId, editedData, rawOwner) {
       Logger.log('[commitReceiptBatch_] priceMemo skip: ' + (errPm && errPm.message ? errPm.message : errPm));
     }
 
+    // --- Step 5: レシート画像をGoogleドライブの「ゆうとレシート / さやレシート」フォルダへ正式保存（失敗しても記帳確定は阻害しない） ---
+    const archivedReceiptFiles = [];
+    try {
+      let storedReceipts = [];
+      try {
+        const storedDataObj = JSON.parse(String(vals[rowIdx][4] || '{}'));
+        storedReceipts = Array.isArray(storedDataObj && storedDataObj.receipts) ? storedDataObj.receipts : [];
+      } catch (ignore) {}
+
+      receipts.forEach(function (rcpt, rIdx) {
+        if (!rcpt || rcpt.receiptArchived) return;
+        const storedMatch = storedReceipts.find(function (sr) {
+          return sr && rcpt.receiptId && sr.receiptId === rcpt.receiptId;
+        }) || storedReceipts[rIdx] || null;
+        if (!rcpt.receiptDriveFileId && storedMatch && storedMatch.receiptDriveFileId) {
+          rcpt.receiptDriveFileId = storedMatch.receiptDriveFileId;
+        }
+        if (storedMatch && storedMatch.receiptArchived) {
+          rcpt.receiptArchived = true;
+          return;
+        }
+        if (!rcpt.receiptDriveFileId) return;
+        const resArch = rcptDrive_finalizeReceiptFile_(rcpt, owner);
+        if (resArch && resArch.ok) {
+          archivedReceiptFiles.push(resArch);
+        }
+      });
+    } catch (errDrive) {
+      Logger.log('[commitReceiptBatch_] receiptDrive archive skip: ' + (errDrive && errDrive.message ? errDrive.message : errDrive));
+    }
+
     const allOk =
       stepState.kakeibo.status === 'done' &&
       stepState.fridge.status === 'done' &&
@@ -4231,7 +4272,8 @@ function commitReceiptBatch_(batchId, editedData, rawOwner) {
       batchId: id,
       status: nextStatus,
       allOk: allOk,
-      stepState: stepState
+      stepState: stepState,
+      archivedReceiptFiles: archivedReceiptFiles
     };
   } finally {
     lock.releaseLock();
@@ -8148,5 +8190,154 @@ function pm_deletePriceMemo_(id) {
     try { lock.releaseLock(); } catch (ignore) {}
   }
 }
+
+// ============================================================
+// 🧾 レシート画像 Googleドライブ自動保存モジュール
+//    （01_あしあと / ゆうとレシート・さやレシート へ記帳確定時に正式保存）
+// ============================================================
+const RCPT_DRIVE_FOLDER_IDS = {
+  yuto: '11eauYjC8Fr2QH71lEMsTaAhmhgv2kn0Q', // ゆうとレシート
+  saya: '1Y8EM8zBHo-85XQ8tGFkHSPlgZq98eupI'  // さやレシート
+};
+const RCPT_DRIVE_FOLDER_NAMES = {
+  yuto: 'ゆうとレシート',
+  saya: 'さやレシート'
+};
+const RCPT_DRIVE_STAGING_PARENT_ID = '1V-knvH-PcqUFLaxBZTCk34EIZZdaglGV'; // 01_家計簿バックアップ
+const RCPT_DRIVE_STAGING_FOLDER_NAME = '_未確定レシート一時保存';
+
+function rcptDrive_getOwnerFolder_(owner) {
+  const key = owner === 'saya' ? 'saya' : 'yuto';
+  const id = RCPT_DRIVE_FOLDER_IDS[key];
+  const name = RCPT_DRIVE_FOLDER_NAMES[key];
+  if (id) {
+    try {
+      const folder = DriveApp.getFolderById(id);
+      if (folder && !folder.isTrashed()) return folder;
+    } catch (ignore) {}
+  }
+  const root = DriveApp.getFolderById(SS_SHOP_ROOT_FOLDER_ID);
+  const it = root.getFoldersByName(name);
+  if (it.hasNext()) return it.next();
+  return root.createFolder(name);
+}
+
+function rcptDrive_getStagingFolder_() {
+  let parent = null;
+  try {
+    parent = DriveApp.getFolderById(RCPT_DRIVE_STAGING_PARENT_ID);
+  } catch (ignore) {}
+  if (!parent) {
+    parent = DriveApp.getFolderById(SS_SHOP_ROOT_FOLDER_ID);
+  }
+  const it = parent.getFoldersByName(RCPT_DRIVE_STAGING_FOLDER_NAME);
+  if (it.hasNext()) return it.next();
+  return parent.createFolder(RCPT_DRIVE_STAGING_FOLDER_NAME);
+}
+
+function rcptDrive_extFromMime_(mimeType, origName) {
+  const m = String(mimeType || '').toLowerCase();
+  if (m.indexOf('png') !== -1) return 'png';
+  if (m.indexOf('webp') !== -1) return 'webp';
+  if (m.indexOf('heic') !== -1 || m.indexOf('heif') !== -1) return 'heic';
+  if (m.indexOf('pdf') !== -1) return 'pdf';
+  const n = String(origName || '').toLowerCase();
+  const match = n.match(/\.([a-z0-9]{2,5})$/);
+  if (match && ['jpg', 'jpeg', 'png', 'webp', 'pdf'].indexOf(match[1]) !== -1) {
+    return match[1] === 'jpeg' ? 'jpg' : match[1];
+  }
+  return 'jpg';
+}
+
+function rcptDrive_sanitizeFilePart_(text, maxLen) {
+  const cleaned = String(text || '')
+    .replace(/[\\/:*?"<>|\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const limit = maxLen || 28;
+  return cleaned.length > limit ? cleaned.slice(0, limit) : cleaned;
+}
+
+function rcptDrive_stageImage_(imgObj, owner, idx) {
+  if (!imgObj || !imgObj.base64) return '';
+  try {
+    const cleanBase64 = String(imgObj.base64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+    if (!cleanBase64) return '';
+    const mimeType = String(imgObj.mimeType || 'image/jpeg').trim() || 'image/jpeg';
+    const ext = rcptDrive_extFromMime_(mimeType, imgObj.name);
+    const bytes = Utilities.base64Decode(cleanBase64);
+    const ts = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyyMMdd_HHmmss');
+    const tempName = 'pending_' + (owner === 'saya' ? 'saya' : 'yuto') + '_' + ts + '_' + (idx || 0) + '.' + ext;
+    const blob = Utilities.newBlob(bytes, mimeType, tempName);
+    const staging = rcptDrive_getStagingFolder_();
+    const file = staging.createFile(blob);
+    return file.getId();
+  } catch (err) {
+    Logger.log('[rcptDrive_stageImage_] skip: ' + (err && err.message ? err.message : err));
+    return '';
+  }
+}
+
+function rcptDrive_buildFinalName_(rcpt, ext, destFolder) {
+  const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(rcpt.date || '').trim())
+    ? String(rcpt.date).trim()
+    : Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd');
+  const storePart = rcptDrive_sanitizeFilePart_(rcpt.storeName || '不明な店舗', 26) || '不明な店舗';
+  const totalNum = Math.max(0, Math.round(Number(rcpt.receiptTotal || 0)));
+  const amountPart = totalNum > 0 ? ('_' + totalNum + '円') : '';
+  const baseName = dateStr + '_' + storePart + amountPart;
+  let candidate = baseName + '.' + ext;
+  try {
+    if (destFolder.getFilesByName(candidate).hasNext()) {
+      const hhmmss = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'HHmmss');
+      candidate = baseName + '_' + hhmmss + '.' + ext;
+    }
+  } catch (ignore) {}
+  return candidate;
+}
+
+function rcptDrive_finalizeReceiptFile_(rcpt, owner) {
+  const fileId = String((rcpt && rcpt.receiptDriveFileId) || '').trim();
+  if (!fileId) return { ok: false };
+  try {
+    const file = DriveApp.getFileById(fileId);
+    if (!file || file.isTrashed()) return { ok: false };
+    const destFolder = rcptDrive_getOwnerFolder_(owner);
+    const ext = rcptDrive_extFromMime_(file.getMimeType(), file.getName());
+    const finalName = rcptDrive_buildFinalName_(rcpt, ext, destFolder);
+    file.setName(finalName);
+    file.moveTo(destFolder);
+    rcpt.receiptArchived = true;
+    rcpt.receiptDriveFileName = finalName;
+    rcpt.receiptDriveFolderName = destFolder.getName();
+    try { rcpt.receiptDriveFileUrl = file.getUrl(); } catch (ignore) {}
+    return {
+      ok: true,
+      fileId: fileId,
+      fileName: finalName,
+      folderName: destFolder.getName(),
+      folderId: destFolder.getId()
+    };
+  } catch (err) {
+    Logger.log('[rcptDrive_finalizeReceiptFile_] skip: ' + (err && err.message ? err.message : err));
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+}
+
+function rcptDrive_trashStagedFiles_(dataObj) {
+  if (!dataObj || !Array.isArray(dataObj.receipts)) return;
+  dataObj.receipts.forEach(function (rcpt) {
+    if (!rcpt || rcpt.receiptArchived) return;
+    const fid = String(rcpt.receiptDriveFileId || '').trim();
+    if (!fid) return;
+    try {
+      const file = DriveApp.getFileById(fid);
+      if (file && !file.isTrashed()) {
+        file.setTrashed(true);
+      }
+    } catch (ignore) {}
+  });
+}
+
 
 
