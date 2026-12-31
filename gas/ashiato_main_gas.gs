@@ -3660,7 +3660,7 @@ function analyzeReceiptsBatch_(rawImages, rawOwner) {
                   receiptText: { type: 'STRING' },
                   price: { type: 'INTEGER' },
                   unitAmount: { type: 'NUMBER' },
-                  unitType: { type: 'STRING', enum: ['', 'g', 'kg', 'ml', 'L', '個', '本', 'ロール', '枚', '袋'] }
+                  unitType: { type: 'STRING' }
                 },
                 required: ['name', 'receiptText', 'price', 'unitAmount', 'unitType']
               }
