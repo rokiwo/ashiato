@@ -5701,8 +5701,9 @@ details.kf-details[open] summary::after {
     const fromAcc = getAccountById(tx.fromAccountId);
     const toAcc = getAccountById(tx.toAccountId);
     const linkedAcc = tx.linkedBankAccountId ? getAccountById(tx.linkedBankAccountId) : null;
+    const isExtFrom = tx.fromAccountId === '__external__';
     const accLabel = isTrf
-      ? (fromAcc ? fromAcc.name : '?') + ' → ' + (toAcc ? toAcc.name : '?')
+      ? (isExtFrom ? '✨ 口座外' : (fromAcc ? fromAcc.name : '?')) + ' → ' + (toAcc ? toAcc.name : '?')
       : isInc
         ? (toAcc ? toAcc.name : '')
         : (fromAcc ? fromAcc.name : '') + (linkedAcc ? '（' + linkedAcc.icon + ' ' + linkedAcc.name + '）' : '');
@@ -5888,7 +5889,8 @@ details.kf-details[open] summary::after {
       return a.type === 'reserve' && !StoreAPI.isExternalInvestmentReserve(a.id);
     });
 
-    if (!f.fromAccountId || !getAccountById(f.fromAccountId)) {
+    const isExtTransferFrom = f.type === 'transfer' && f.fromAccountId === '__external__';
+    if (!isExtTransferFrom && (!f.fromAccountId || !getAccountById(f.fromAccountId))) {
       f.fromAccountId = getDefaultFromAccountId();
     }
     if (!f.toAccountId || !getAccountById(f.toAccountId)) {
@@ -6061,23 +6063,29 @@ details.kf-details[open] summary::after {
                     : '') +
                 '</select>' +
               '</div>'
-            : '<div class="kf-grid-2">' +
-                '<div class="kf-field">' +
-                  '<label for="kf-in-from-sel">出金元（チャージ元）</label>' +
-                  '<select class="kf-select" id="kf-in-from-sel">' +
-                    accounts.map(function (a) {
-                      return '<option value="' + esc(a.id) + '" ' + (f.fromAccountId === a.id ? 'selected' : '') + '>' + esc(a.icon + ' ' + a.name) + (a.type === 'credit_card' ? '（請求加算）' : '（残高 ' + yen(a.balance) + '）') + '</option>';
-                    }).join('') +
-                  '</select>' +
+            : '<div>' +
+                '<div class="kf-grid-2">' +
+                  '<div class="kf-field">' +
+                    '<label for="kf-in-from-sel">出金元（チャージ元）</label>' +
+                    '<select class="kf-select" id="kf-in-from-sel">' +
+                      '<option value="__external__" ' + (f.fromAccountId === '__external__' ? 'selected' : '') + '>✨ 口座外（へそくり・手元資金）</option>' +
+                      accounts.map(function (a) {
+                        return '<option value="' + esc(a.id) + '" ' + (f.fromAccountId === a.id ? 'selected' : '') + '>' + esc(a.icon + ' ' + a.name) + (a.type === 'credit_card' ? '（請求加算）' : '（残高 ' + yen(a.balance) + '）') + '</option>';
+                      }).join('') +
+                    '</select>' +
+                  '</div>' +
+                  '<div class="kf-field">' +
+                    '<label for="kf-in-to-sel">入金先</label>' +
+                    '<select class="kf-select" id="kf-in-to-sel">' +
+                      accounts.map(function (a) {
+                        return '<option value="' + esc(a.id) + '" ' + (f.toAccountId === a.id ? 'selected' : '') + '>' + esc(a.icon + ' ' + a.name) + '</option>';
+                      }).join('') +
+                    '</select>' +
+                  '</div>' +
                 '</div>' +
-                '<div class="kf-field">' +
-                  '<label for="kf-in-to-sel">入金先</label>' +
-                  '<select class="kf-select" id="kf-in-to-sel">' +
-                    accounts.map(function (a) {
-                      return '<option value="' + esc(a.id) + '" ' + (f.toAccountId === a.id ? 'selected' : '') + '>' + esc(a.icon + ' ' + a.name) + '</option>';
-                    }).join('') +
-                  '</select>' +
-                '</div>' +
+                (f.fromAccountId === '__external__'
+                  ? '<div class="kf-row-sub" style="margin:-6px 0 12px;white-space:normal;line-height:1.45;color:#0F766E;">✨ 登録済みの銀行・カード残高は減らさず、入金先の残高だけ増えます（今月の収入・支出には含まれません）</div>'
+                  : '') +
               '</div>') +
 
         // Date + Memo row
@@ -7630,6 +7638,7 @@ details.kf-details[open] summary::after {
                 '<div class="kf-field">' +
                   '<label>移動元口座</label>' +
                   '<select name="fromAccountId" class="kf-select">' +
+                    '<option value="__external__" ' + (tx.fromAccountId === '__external__' ? 'selected' : '') + '>✨ 口座外（へそくり・手元資金）</option>' +
                     accs.map(function (a) {
                       return '<option value="' + esc(a.id) + '" ' + (a.id === tx.fromAccountId ? 'selected' : '') + '>' + esc(a.icon + ' ' + a.name) + '</option>';
                     }).join('') +
@@ -9489,7 +9498,7 @@ details.kf-details[open] summary::after {
         linkedBankAccountId: reserveLinkedTarget,
         category: f.type === 'transfer' ? '振替・資金移動' : f.category,
         subCategory: f.subCategory || '',
-        description: (f.description || '').trim() || (f.type === 'transfer' ? '振替' : f.category),
+        description: (f.description || '').trim() || (f.type === 'transfer' ? (finalFromId === '__external__' ? '口座外から入金' : '振替') : f.category),
         source: 'manual',
         createdAt: new Date().toISOString()
       };
