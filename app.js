@@ -329,7 +329,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v9.0.6',
+      version: 'v9.0.7',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -352,7 +352,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v9.0.6',
+      version: 'v9.0.7',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -5039,7 +5039,12 @@
       }
     } else if (msg.type === 'life-hub:add-goshuin-calendar-event' && msg.name) {
       void handleGoshuinAddCalendarEvent(msg);
+    } else if (msg.type === 'life-hub:open-goshuin') {
+      const gBtn = document.getElementById('hubGoshuinBtn');
+      if (gBtn) gBtn.click();
     } else if (msg.type === 'life-hub:goshuin-updated') {
+      void renderHomeGoshuinCardStats();
+      sendToFrame('paircal', { type: 'hub:paircal-action', action: 'refresh-goshuin-badges' }, false);
       schedulePersonalDriveBackup(5000);
     }
   });
@@ -5293,7 +5298,7 @@
       if (goshuinFrame) {
         const curSrc = goshuinFrame.getAttribute('src');
         if (!curSrc) {
-          const base = goshuinFrame.getAttribute('data-src') || './apps/goshuin/index.html?v=9.0.6';
+          const base = goshuinFrame.getAttribute('data-src') || './apps/goshuin/index.html?v=9.0.7';
           const target = wantImport
             ? (base.includes('?') ? `${base}&openImport=1` : `${base}?openImport=1`)
             : base;
@@ -5319,6 +5324,7 @@
       if (!goshuinOverlay || goshuinOverlay.hidden) return;
       goshuinOverlay.hidden = true;
       void renderHomeGoshuinCardStats();
+      sendToFrame('paircal', { type: 'hub:paircal-action', action: 'refresh-goshuin-badges' }, false);
       if (!fromPopState && history.state && history.state.hubGoshuinOpen) {
         try { history.back(); } catch (ignore) {}
       }
@@ -6361,6 +6367,10 @@
         if (inp) setTimeout(() => inp.focus(), 180);
       });
     }
+    const homeTopQuickInputBtn = document.getElementById('homeTopQuickInputBtn');
+    if (homeTopQuickInputBtn) homeTopQuickInputBtn.addEventListener('click', () => sendToFrame('kakeibo', { type: 'hub:kakeibo-action', action: 'open-input' }, true));
+    const homeTopQuickReceiptBtn = document.getElementById('homeTopQuickReceiptBtn');
+    if (homeTopQuickReceiptBtn) homeTopQuickReceiptBtn.addEventListener('click', () => switchTab('receipt'));
     const dashQuickInputBtn = document.getElementById('dashQuickInputBtn');
     if (dashQuickInputBtn) dashQuickInputBtn.addEventListener('click', () => sendToFrame('kakeibo', { type: 'hub:kakeibo-action', action: 'open-input' }, true));
     const dashQuickReceiptBtn = document.getElementById('dashQuickReceiptBtn');
@@ -7391,22 +7401,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=9.0.6',
+        url: './gas/ashiato_main_gas.gs?v=9.0.7',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=9.0.6',
+        url: './gas/paircal_sync_gas.gs?v=9.0.7',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=9.0.6',
+        url: './gas/paircal_gemini_unified_skill.md?v=9.0.7',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=9.0.6',
+        url: './gas/ashiato_personal_backup_gas.gs?v=9.0.7',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }

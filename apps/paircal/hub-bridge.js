@@ -264,6 +264,53 @@
       background: #F1F5F9;
       margin: 3px 6px;
     }
+
+    /* 6. ⛩️ 御朱印・参拝済みコンパクト表示（予定カードを圧迫しない1行スリム表示） */
+    #hubPcGoshuinDayStrip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      width: 100%;
+      margin: 0 0 6px;
+      padding: 5px 9px;
+      border-radius: 10px;
+      border: 1px solid #FDE68A;
+      background: #FFFBEB;
+      color: #92400E;
+      font-size: 11px;
+      font-weight: 800;
+      line-height: 1.3;
+      cursor: pointer;
+      text-align: left;
+      transition: transform 0.12s ease, background 0.15s ease;
+    }
+    #hubPcGoshuinDayStrip:active {
+      transform: scale(0.99);
+      background: #FEF3C7;
+    }
+    .hub-pc-goshuin-strip-txt {
+      min-width: 0;
+      flex: 1 1 auto;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .hub-pc-goshuin-strip-chev {
+      flex-shrink: 0;
+      opacity: 0.7;
+      font-size: 12px;
+    }
+    .hub-pc-goshuin-cell-dot {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 9px;
+      line-height: 1;
+      flex-shrink: 0;
+      margin-left: 1px;
+      opacity: 0.9;
+    }
   `;
   document.head.appendChild(style);
 
@@ -585,7 +632,207 @@
     } else if (action === 'trigger-sync') {
       const btn = findBtnByTitleIncludes('クラウド同期');
       if (btn) btn.click();
+    } else if (action === 'refresh-goshuin-badges') {
+      void loadGoshuinVisitsByDate().then(() => syncGoshuinIndicators());
     }
+  }
+
+  // =========================================================
+  // ⛩️ 御朱印DB（GoshuinAlbumDatabase）→ カレンダーへのコンパクト参拝表示
+  // =========================================================
+  let goshuinVisitsByDate = new Map();
+
+  function normalizeJapaneseDigits(str) {
+    return String(str || '').replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+  }
+
+  function parseGoshuinDateYmd(rec) {
+    const raw = normalizeJapaneseDigits((rec && rec.visitedDate) || '').trim();
+    if (raw) {
+      let m = raw.match(/(\d{4})\s*[-/年.]\s*(\d{1,2})\s*[-/月.]\s*(\d{1,2})/);
+      if (m) {
+        return `${m[1]}-${String(Number(m[2])).padStart(2, '0')}-${String(Number(m[3])).padStart(2, '0')}`;
+      }
+      m = raw.match(/令和\s*(元|\d{1,2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})/);
+      if (m) {
+        const y = 2018 + (m[1] === '元' ? 1 : Number(m[1]));
+        return `${y}-${String(Number(m[2])).padStart(2, '0')}-${String(Number(m[3])).padStart(2, '0')}`;
+      }
+      m = raw.match(/平成\s*(元|\d{1,2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})/);
+      if (m) {
+        const y = 1988 + (m[1] === '元' ? 1 : Number(m[1]));
+        return `${y}-${String(Number(m[2])).padStart(2, '0')}-${String(Number(m[3])).padStart(2, '0')}`;
+      }
+    }
+    const iso = String((rec && rec.visitedAt) || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso.slice(0, 10);
+    return '';
+  }
+
+  async function loadGoshuinVisitsByDate() {
+    if (typeof indexedDB === 'undefined') return goshuinVisitsByDate;
+    try {
+      if (typeof indexedDB.databases === 'function') {
+        const dbs = await indexedDB.databases();
+        if (Array.isArray(dbs) && !dbs.some((d) => d && d.name === 'GoshuinAlbumDatabase')) {
+          goshuinVisitsByDate = new Map();
+          return goshuinVisitsByDate;
+        }
+      }
+      const db = await new Promise((resolve) => {
+        try {
+          const req = indexedDB.open('GoshuinAlbumDatabase');
+          req.onerror = () => resolve(null);
+          req.onsuccess = () => resolve(req.result);
+        } catch (ignore) {
+          resolve(null);
+        }
+      });
+      if (!db) return goshuinVisitsByDate;
+      try {
+        if (!db.objectStoreNames.contains('visits')) return goshuinVisitsByDate;
+        const visits = await new Promise((resolve) => {
+          try {
+            const tx = db.transaction('visits', 'readonly');
+            const req = tx.objectStore('visits').getAll();
+            req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+            req.onerror = () => resolve([]);
+          } catch (ignore) {
+            resolve([]);
+          }
+        });
+        const map = new Map();
+        visits.forEach((v) => {
+          if (!v || !v.visited) return;
+          const ymd = parseGoshuinDateYmd(v);
+          if (!ymd) return;
+          const name = String(v.name || '').trim() || '社寺';
+          if (!map.has(ymd)) map.set(ymd, []);
+          const arr = map.get(ymd);
+          if (!arr.includes(name)) arr.push(name);
+        });
+        goshuinVisitsByDate = map;
+      } finally {
+        try { db.close(); } catch (ignore) {}
+      }
+    } catch (ignore) {}
+    return goshuinVisitsByDate;
+  }
+
+  function readHeaderYearMonth() {
+    const header = document.querySelector('header.pc-header-glass');
+    if (!header) return null;
+    const text = header.textContent || '';
+    const m = text.match(/(20\d{2})\s*年\s*(\d{1,2})\s*月/);
+    if (!m) return null;
+    return { year: Number(m[1]), month: Number(m[2]) };
+  }
+
+  function syncGoshuinIndicators() {
+    const ym = readHeaderYearMonth();
+    if (!ym) return;
+
+    // 1. 月間マス目の日付横に小さな「⛩️」マークをさりげなく表示
+    const cells = document.querySelectorAll('main div.group.relative.flex.flex-col');
+    cells.forEach((cell) => {
+      const isOtherMonth = cell.classList.contains('opacity-40');
+      const topRow = cell.firstElementChild;
+      if (!topRow) return;
+      const dayWrap = topRow.firstElementChild;
+      const dayNumEl = dayWrap && dayWrap.firstElementChild;
+      const dayNum = dayNumEl ? parseInt((dayNumEl.textContent || '').trim(), 10) : NaN;
+      const ymd = (!isOtherMonth && dayNum >= 1 && dayNum <= 31)
+        ? `${ym.year}-${String(ym.month).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`
+        : '';
+      const visitedNames = ymd ? goshuinVisitsByDate.get(ymd) : null;
+      const hasVisit = Boolean(visitedNames && visitedNames.length > 0);
+      const existingDot = topRow.querySelector('.hub-pc-goshuin-cell-dot');
+      if (hasVisit) {
+        const titleTxt = `参拝済：${visitedNames.join('・')}`;
+        if (!existingDot) {
+          const dot = document.createElement('span');
+          dot.className = 'hub-pc-goshuin-cell-dot';
+          dot.textContent = '⛩️';
+          dot.title = titleTxt;
+          if (dayWrap) dayWrap.appendChild(dot);
+        } else if (existingDot.title !== titleTxt) {
+          existingDot.title = titleTxt;
+        }
+      } else if (existingDot) {
+        existingDot.remove();
+      }
+    });
+
+    // 2. 選択中の日のシフト行直下に「1行コンパクトな参拝済チップ」を表示（参拝がない日は非表示）
+    let selBadge = null;
+    const spans = document.querySelectorAll('main span');
+    for (const sp of spans) {
+      if ((sp.textContent || '').trim() === '選択中') {
+        selBadge = sp;
+        break;
+      }
+    }
+    const existingStrip = document.getElementById('hubPcGoshuinDayStrip');
+    if (!selBadge || !selBadge.parentElement) {
+      if (existingStrip) existingStrip.remove();
+      return;
+    }
+
+    const headerRow = selBadge.parentElement.parentElement;
+    const dateSpan = selBadge.nextElementSibling;
+    const dateMatch = dateSpan ? (dateSpan.textContent || '').match(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/) : null;
+    if (!headerRow || !dateMatch) {
+      if (existingStrip) existingStrip.remove();
+      return;
+    }
+
+    const selMonth = Number(dateMatch[1]);
+    const selDay = Number(dateMatch[2]);
+    let selYear = ym.year;
+    if (ym.month === 1 && selMonth === 12) selYear -= 1;
+    else if (ym.month === 12 && selMonth === 1) selYear += 1;
+    const selYmd = `${selYear}-${String(selMonth).padStart(2, '0')}-${String(selDay).padStart(2, '0')}`;
+    const names = goshuinVisitsByDate.get(selYmd);
+
+    if (!names || names.length === 0) {
+      if (existingStrip) existingStrip.remove();
+      return;
+    }
+
+    const labelText = names.length > 1
+      ? `⛩️ 参拝済（${names.length}社寺）：${names.join('・')}`
+      : `⛩️ 参拝済：${names[0]}`;
+
+    const shiftRow = headerRow.nextElementSibling;
+    const anchor = (shiftRow && shiftRow.id !== 'hubPcGoshuinDayStrip' && shiftRow.className && String(shiftRow.className).includes('grid-cols-2'))
+      ? shiftRow
+      : headerRow;
+
+    if (existingStrip && existingStrip.dataset.goshuinSig === `${selYmd}|${labelText}` && anchor.nextElementSibling === existingStrip) {
+      return;
+    }
+
+    const strip = existingStrip || document.createElement('button');
+    strip.type = 'button';
+    strip.id = 'hubPcGoshuinDayStrip';
+    strip.dataset.goshuinSig = `${selYmd}|${labelText}`;
+    strip.innerHTML = '';
+    const txtSpan = document.createElement('span');
+    txtSpan.className = 'hub-pc-goshuin-strip-txt';
+    txtSpan.textContent = labelText;
+    const chevSpan = document.createElement('span');
+    chevSpan.className = 'hub-pc-goshuin-strip-chev';
+    chevSpan.textContent = '›';
+    strip.appendChild(txtSpan);
+    strip.appendChild(chevSpan);
+    if (!strip.dataset.boundClick) {
+      strip.dataset.boundClick = '1';
+      strip.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        window.parent.postMessage({ type: 'life-hub:open-goshuin' }, window.location.origin);
+      });
+    }
+    anchor.insertAdjacentElement('afterend', strip);
   }
 
   window.addEventListener('message', (ev) => {
@@ -608,6 +855,7 @@
       observer.disconnect();
       try {
         const ok = applyCompactHeader();
+        syncGoshuinIndicators();
         if (ok && !readySent) {
           readySent = true;
           window.parent.postMessage({ type: 'life-hub:paircal-ready' }, '*');
@@ -622,6 +870,12 @@
   function startBridge() {
     const root = document.getElementById('root') || document.body;
     observer.observe(root, { childList: true, subtree: true });
+    void loadGoshuinVisitsByDate().then(() => {
+      observer.disconnect();
+      try { syncGoshuinIndicators(); } finally {
+        if (root) observer.observe(root, { childList: true, subtree: true });
+      }
+    });
     if (applyCompactHeader() && !readySent) {
       readySent = true;
       window.parent.postMessage({ type: 'life-hub:paircal-ready' }, '*');

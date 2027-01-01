@@ -3308,5 +3308,49 @@ html.is-android .hub-modal {
   padding: 2px 2px 0;
 }
 
+/* =========================================================
+   💰 ホーム最上部：＋記帳 ／ 📷レシート スリム2ボタンバー
+   ========================================================= */
+.home-kakeibo-quick-bar {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.home-kq-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 13px;
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.home-kq-btn:active {
+  transform: scale(0.97);
+}
+
+.home-kq-input {
+  border: 1.5px solid #A7F3D0;
+  background: linear-gradient(135deg, #ECFDF5 0%, #D1FAE5 100%);
+  color: #065F46;
+  box-shadow: 0 2px 8px rgba(5, 150, 105, 0.1);
+}
+
+.home-kq-receipt {
+  border: 1px solid #059669;
+  background: linear-gradient(135deg, #059669 0%, #10B981 100%);
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(5, 150, 105, 0.22);
+}
+
+
 
 

@@ -1418,19 +1418,11 @@ export default function PastGoshuinModal({
             </div>
           )}
 
-          {/* あしあとカレンダー連携（任意・デフォルトOFF） */}
+          {/* あしあとカレンダー自動連携案内（大きな予定カードではなくコンパクトな⛩️参拝済表示で自動反映） */}
           {typeof window !== 'undefined' && window.parent && window.parent !== window && (
-            <label className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-washi-dark/70 border border-kin/40 text-xs text-sumi cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={addToAshiatoCalendar}
-                onChange={(e) => setAddToAshiatoCalendar(e.target.checked)}
-                className="w-4 h-4 accent-[#c93a40] rounded shrink-0"
-              />
-              <span className="font-serif font-bold leading-snug">
-                📅 あしあとカレンダーにも「⛩️ {spotName.trim() || '〇〇'} 参拝」を追加
-              </span>
-            </label>
+            <p className="px-3 py-2 rounded-xl bg-washi-dark/60 border border-kin/30 text-[11px] text-sumi-muted leading-snug">
+              ⛩️ 登録した参拝日は、あしあとカレンダーにも自動でコンパクトに「参拝済」表示されます
+            </p>
           )}
 
           {/* 登録ボタン */}
