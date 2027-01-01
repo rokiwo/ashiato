@@ -654,6 +654,7 @@ export default function SpotBottomSheet({
                 type="button"
                 onClick={async () => {
                   if (favoriteRecord) {
+                    isFavMemoDirtyRef.current = false;
                     await removeFavoriteSpot(favoriteRecord.spotId || spot.id);
                     emitToast(`「${spot.name}」をお気に入りから解除しました`);
                   } else {

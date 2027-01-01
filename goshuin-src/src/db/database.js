@@ -76,13 +76,33 @@ function clearPendingDelete(storageKey, id) {
   }
 }
 
+export function buildFavoriteNameKey(name, prefecture = '') {
+  const norm = String(name || '')
+    .replace(/[\s\u3000・･\-−ー－()（）「」『』【】]/g, '')
+    .toLowerCase();
+  if (!norm) return '';
+  const pref = String(prefecture || '').trim();
+  const validPref = pref && pref !== '未分類' ? pref : '';
+  return `${validPref}::${norm}`;
+}
+
 /**
  * 夫婦共有が有効なら裏側でクラウド同期を走らせる共通ヘルパー
+ * ★あしあと統合合言葉（ashiato_hub_config_v1.passcode）のみ設定されている端末でも確実に同期する
  */
 function triggerBackgroundSync() {
   try {
     if (typeof localStorage === 'undefined') return;
-    const savedPasscode = localStorage.getItem('goshuin_couple_passcode');
+    let savedPasscode = (localStorage.getItem('goshuin_couple_passcode') || '').trim();
+    if (!savedPasscode) {
+      const rawHub = localStorage.getItem('ashiato_hub_config_v1');
+      if (rawHub) {
+        const parsed = JSON.parse(rawHub);
+        if (parsed && typeof parsed.passcode === 'string' && parsed.passcode.trim()) {
+          savedPasscode = parsed.passcode.trim();
+        }
+      }
+    }
     if (savedPasscode) {
       import('../services/coupleSyncService.js').then(({ syncCoupleGoshuinData }) => {
         syncCoupleGoshuinData().catch(() => {});
@@ -1178,6 +1198,10 @@ export async function saveFavoriteSpot(spot, updates = {}) {
   };
 
   clearPendingDelete('goshuin_pending_deleted_favs', spot.id);
+  const nameKey = buildFavoriteNameKey(record.name, record.prefecture);
+  if (nameKey) clearPendingDelete('goshuin_pending_deleted_fav_names', nameKey);
+  const bareNameKey = buildFavoriteNameKey(record.name, '');
+  if (bareNameKey) clearPendingDelete('goshuin_pending_deleted_fav_names', bareNameKey);
   await db.favorites.put(record);
   triggerBackgroundSync();
   return record;
@@ -1185,11 +1209,44 @@ export async function saveFavoriteSpot(spot, updates = {}) {
 
 /**
  * お気に入りから削除する
+ * ★同一社寺が別spotIdで重複登録されていた場合もまとめて削除・削除キュー登録し、復活を完全防止する
  */
 export async function removeFavoriteSpot(spotId) {
   if (!spotId) return;
-  markPendingDelete('goshuin_pending_deleted_favs', spotId);
-  await db.favorites.delete(spotId);
+  const delIso = new Date().toISOString();
+  const target = await db.favorites.get(spotId).catch(() => null);
+  const idsToDelete = new Set([spotId]);
+
+  if (target && target.name) {
+    const targetPref = target.prefecture || extractPrefectureFromSpot(target) || '';
+    const targetKey = buildFavoriteNameKey(target.name, targetPref);
+    if (targetKey) {
+      markPendingDelete('goshuin_pending_deleted_fav_names', targetKey, delIso);
+    }
+    const targetNorm = buildFavoriteNameKey(target.name, '');
+    try {
+      const allFavs = await db.favorites.toArray();
+      for (const f of allFavs) {
+        if (!f || !f.spotId) continue;
+        const fPref = f.prefecture || extractPrefectureFromSpot(f) || '';
+        const fKey = buildFavoriteNameKey(f.name, fPref);
+        const fNorm = buildFavoriteNameKey(f.name, '');
+        if (
+          (targetKey && fKey === targetKey) ||
+          (targetNorm && fNorm === targetNorm && (!targetPref || !fPref || targetPref === '未分類' || fPref === '未分類'))
+        ) {
+          idsToDelete.add(f.spotId);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  for (const id of idsToDelete) {
+    markPendingDelete('goshuin_pending_deleted_favs', id, delIso);
+  }
+  await db.favorites.bulkDelete(Array.from(idsToDelete));
   triggerBackgroundSync();
 }
 

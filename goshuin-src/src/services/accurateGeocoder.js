@@ -385,8 +385,7 @@ export function repairMisplacedSpotCoordinates({ forceAll = false } = {}) {
             visitUpdates.push({
               ...t.rec,
               lat: geo.lat,
-              lng: geo.lng,
-              updatedAt: nowIso
+              lng: geo.lng
             });
             if (t.rec.name) fixedNameSet.add(t.rec.name);
           }
@@ -400,8 +399,7 @@ export function repairMisplacedSpotCoordinates({ forceAll = false } = {}) {
               ...t.rec,
               lat: needsCoordUpdate ? geo.lat : t.rec.lat,
               lng: needsCoordUpdate ? geo.lng : t.rec.lng,
-              prefecture: t.hasWrongPref ? t.explicitPref : t.rec.prefecture,
-              updatedAt: nowIso
+              prefecture: t.hasWrongPref ? t.explicitPref : t.rec.prefecture
             });
             if (t.rec.name) fixedNameSet.add(t.rec.name);
           }
@@ -413,12 +411,50 @@ export function repairMisplacedSpotCoordinates({ forceAll = false } = {}) {
       });
 
       if (visitUpdates.length > 0 || favUpdates.length > 0) {
+        let appliedV = 0;
+        let appliedF = 0;
+        const readPendingDelSet = (key) => {
+          try {
+            const raw = localStorage.getItem(key);
+            const parsed = raw ? JSON.parse(raw) : {};
+            return new Set(Object.keys(parsed || {}));
+          } catch {
+            return new Set();
+          }
+        };
+        const delVisitSet = readPendingDelSet('goshuin_pending_deleted_visits');
+        const delFavSet = readPendingDelSet('goshuin_pending_deleted_favs');
+
         await db.transaction('rw', db.visits, db.favorites, async () => {
-          if (visitUpdates.length > 0) await db.visits.bulkPut(visitUpdates);
-          if (favUpdates.length > 0) await db.favorites.bulkPut(favUpdates);
+          if (visitUpdates.length > 0) {
+            const aliveVisits = [];
+            for (const vu of visitUpdates) {
+              if (delVisitSet.has(vu.spotId)) continue;
+              const cur = await db.visits.get(vu.spotId);
+              if (!cur) continue;
+              aliveVisits.push({ ...cur, lat: vu.lat, lng: vu.lng });
+            }
+            if (aliveVisits.length > 0) {
+              await db.visits.bulkPut(aliveVisits);
+              appliedV = aliveVisits.length;
+            }
+          }
+          if (favUpdates.length > 0) {
+            const aliveFavs = [];
+            for (const fu of favUpdates) {
+              if (delFavSet.has(fu.spotId)) continue;
+              const cur = await db.favorites.get(fu.spotId);
+              if (!cur) continue;
+              aliveFavs.push({ ...cur, lat: fu.lat, lng: fu.lng, prefecture: fu.prefecture });
+            }
+            if (aliveFavs.length > 0) {
+              await db.favorites.bulkPut(aliveFavs);
+              appliedF = aliveFavs.length;
+            }
+          }
         });
-        fixedVisitsCount += visitUpdates.length;
-        fixedFavoritesCount += favUpdates.length;
+        fixedVisitsCount += appliedV;
+        fixedFavoritesCount += appliedF;
       }
     };
 

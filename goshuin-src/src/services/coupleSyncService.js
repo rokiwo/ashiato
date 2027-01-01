@@ -1,4 +1,4 @@
-import { db, toFiniteCoord } from '../db/database.js';
+import { db, toFiniteCoord, buildFavoriteNameKey, extractPrefectureFromSpot } from '../db/database.js';
 import {
   getGeminiApiKey,
   setGeminiApiKey,
@@ -11,6 +11,7 @@ const STORAGE_KEY_LAST_SYNC = 'goshuin_couple_last_sync';
 const STORAGE_KEY_PENDING_DEL_VISITS = 'goshuin_pending_deleted_visits';
 const STORAGE_KEY_PENDING_DEL_BOOKS = 'goshuin_pending_deleted_books';
 const STORAGE_KEY_PENDING_DEL_FAVS = 'goshuin_pending_deleted_favs';
+const STORAGE_KEY_PENDING_DEL_FAV_NAMES = 'goshuin_pending_deleted_fav_names';
 
 // ★連続操作や手動・自動同期の同時実行による上書き競合を防ぐ直列ロックキュー
 let activeSyncPromise = null;
@@ -315,6 +316,7 @@ async function fetchCloudVault(forWrite = false) {
     deletedBooksMap: {},
     favoritesMap: {},
     deletedFavoritesMap: {},
+    deletedFavoriteNamesMap: {},
     settings: {},
     updatedAt: new Date().toISOString()
   };
@@ -546,6 +548,199 @@ export async function syncCoupleGoshuinData(customPasscode = null) {
   }
 }
 
+/**
+ * お気に入り社寺の「都道府県::正規化社寺名」キー（および県なしの「::正規化社寺名」キー）を取得
+ */
+export function getFavoriteNameKeys(favObj) {
+  if (!favObj || !favObj.name) return { exactKey: '', bareKey: '' };
+  const pref = favObj.prefecture || extractPrefectureFromSpot(favObj) || '';
+  const exactKey = buildFavoriteNameKey(favObj.name, pref);
+  const bareKey = buildFavoriteNameKey(favObj.name, '');
+  return { exactKey, bareKey };
+}
+
+/**
+ * 社寺名＋都道府県ベースの削除墓石マップから、該当社寺の最新削除タイムスタンプを取得
+ */
+export function getFavoriteNameDeleteTime(favObj, deletedFavoriteNamesMap = {}) {
+  const { exactKey, bareKey } = getFavoriteNameKeys(favObj);
+  let latest = '';
+  if (exactKey && deletedFavoriteNamesMap[exactKey] && deletedFavoriteNamesMap[exactKey] > latest) {
+    latest = deletedFavoriteNamesMap[exactKey];
+  }
+  if (bareKey && deletedFavoriteNamesMap[bareKey] && deletedFavoriteNamesMap[bareKey] > latest) {
+    latest = deletedFavoriteNamesMap[bareKey];
+  }
+  // 対象に都道府県が無い（未分類）場合は、同名の任意の都道府県墓石とも照合して重複復活を防止
+  if (bareKey && exactKey === bareKey) {
+    for (const [key, iso] of Object.entries(deletedFavoriteNamesMap)) {
+      if (iso && key.endsWith(bareKey) && iso > latest) {
+        latest = iso;
+      }
+    }
+  }
+  return latest;
+}
+
+/**
+ * ユーザーが明示的に再登録したとき（itemTime > 墓石時刻）に社寺名ベースの削除墓石を解除する
+ */
+export function clearFavoriteNameTombstones(favObj, deletedFavoriteNamesMap = {}, itemTime = '') {
+  if (!itemTime) return false;
+  const { exactKey, bareKey } = getFavoriteNameKeys(favObj);
+  let changed = false;
+  if (exactKey && deletedFavoriteNamesMap[exactKey] && itemTime > deletedFavoriteNamesMap[exactKey]) {
+    delete deletedFavoriteNamesMap[exactKey];
+    changed = true;
+  }
+  if (bareKey && deletedFavoriteNamesMap[bareKey] && itemTime > deletedFavoriteNamesMap[bareKey]) {
+    delete deletedFavoriteNamesMap[bareKey];
+    changed = true;
+  }
+  if (bareKey && exactKey === bareKey) {
+    for (const [key, iso] of Object.entries(deletedFavoriteNamesMap)) {
+      if (iso && key.endsWith(bareKey) && itemTime > iso) {
+        delete deletedFavoriteNamesMap[key];
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
+/**
+ * お気に入り神社・お寺の双方向マージ＋spotId・社寺名ベース削除墓石の統合処理
+ * ★同一社寺が別spotIdで重複存在していた場合でも、削除時に重複IDすべてをクラウドから除去し
+ *   deletedFavoritesMap にも墓石を波及させることで旧版クライアントからの復活も防ぐ
+ */
+export function reconcileFavoritesWithTombstones({
+  localFavorites = [],
+  favoritesMap = {},
+  deletedFavoritesMap = {},
+  deletedFavoriteNamesMap = {},
+  pendingDeletedFavsSnapshot = {},
+  pendingDeletedFavNamesSnapshot = {}
+}) {
+  let dirty = false;
+
+  // 1. ローカル未送信の spotId 削除キューを反映
+  for (const [delId, delIso] of Object.entries(pendingDeletedFavsSnapshot)) {
+    if (!delId || !delIso) continue;
+    const prevDelIso = deletedFavoritesMap[delId] || '';
+    if (!prevDelIso || delIso > prevDelIso) {
+      deletedFavoritesMap[delId] = delIso;
+      dirty = true;
+    }
+    const cloudItem = favoritesMap[delId];
+    if (cloudItem) {
+      const cloudTime = cloudItem.updatedAt || cloudItem.createdAt || '';
+      if (!cloudTime || delIso >= cloudTime) {
+        delete favoritesMap[delId];
+        dirty = true;
+      }
+    }
+  }
+
+  // 2. ローカル未送信の「都道府県::社寺名」削除キューをクラウド削除墓石マップへ反映
+  for (const [delKey, delIso] of Object.entries(pendingDeletedFavNamesSnapshot)) {
+    if (!delKey || !delIso) continue;
+    const prevDelIso = deletedFavoriteNamesMap[delKey] || '';
+    if (!prevDelIso || delIso > prevDelIso) {
+      deletedFavoriteNamesMap[delKey] = delIso;
+      dirty = true;
+    }
+  }
+
+  // 3. クラウド上の重複別IDを社寺名墓石で掃討し、該当spotIdにも墓石を波及
+  for (const [favId, favObj] of Object.entries(favoritesMap)) {
+    if (!favObj) continue;
+    const favT = favObj.updatedAt || favObj.createdAt || '';
+    const delNameT = getFavoriteNameDeleteTime(favObj, deletedFavoriteNamesMap);
+    if (delNameT && (!favT || delNameT >= favT)) {
+      delete favoritesMap[favId];
+      if (!deletedFavoritesMap[favId] || delNameT > deletedFavoritesMap[favId]) {
+        deletedFavoritesMap[favId] = delNameT;
+      }
+      dirty = true;
+    }
+  }
+
+  // 4. ローカルお気に入りの双方向マージ＋安全な座標正規化（null/""→0防止）
+  for (const fav of localFavorites) {
+    if (!fav || !fav.spotId) continue;
+    const normalizedFav = {
+      ...fav,
+      lat: toFiniteCoord(fav.lat),
+      lng: toFiniteCoord(fav.lng)
+    };
+    const t = normalizedFav.updatedAt || normalizedFav.createdAt || '';
+    const delById = deletedFavoritesMap[normalizedFav.spotId] || '';
+    const delByName = getFavoriteNameDeleteTime(normalizedFav, deletedFavoriteNamesMap);
+    const effectiveDelT = delByName > delById ? delByName : delById;
+
+    if (effectiveDelT && (!t || effectiveDelT >= t)) {
+      if (favoritesMap[normalizedFav.spotId]) {
+        delete favoritesMap[normalizedFav.spotId];
+        dirty = true;
+      }
+      if (!deletedFavoritesMap[normalizedFav.spotId] || effectiveDelT > deletedFavoritesMap[normalizedFav.spotId]) {
+        deletedFavoritesMap[normalizedFav.spotId] = effectiveDelT;
+        dirty = true;
+      }
+      continue;
+    }
+
+    if (effectiveDelT && t > effectiveDelT) {
+      if (deletedFavoritesMap[normalizedFav.spotId]) {
+        delete deletedFavoritesMap[normalizedFav.spotId];
+        dirty = true;
+      }
+      if (clearFavoriteNameTombstones(normalizedFav, deletedFavoriteNamesMap, t)) {
+        dirty = true;
+      }
+    }
+
+    const ex = favoritesMap[normalizedFav.spotId];
+    const exT = ex ? ex.updatedAt || ex.createdAt || '' : '';
+    if (
+      !ex ||
+      t > exT ||
+      (t === exT &&
+        ((normalizedFav.memo || '') !== (ex.memo || '') ||
+          (normalizedFav.prefecture || '') !== (ex.prefecture || '') ||
+          (normalizedFav.address || '') !== (ex.address || '')))
+    ) {
+      favoritesMap[normalizedFav.spotId] = normalizedFav;
+      dirty = true;
+    }
+  }
+
+  // 5. クラウドから届いたお気に入りの最終墓石チェック＆座標正規化
+  for (const [favId, favObj] of Object.entries(favoritesMap)) {
+    if (!favObj) continue;
+    const delById = deletedFavoritesMap[favId] || '';
+    const delByName = getFavoriteNameDeleteTime(favObj, deletedFavoriteNamesMap);
+    const effectiveDelT = delByName > delById ? delByName : delById;
+    const favT = favObj.updatedAt || favObj.createdAt || '';
+    if (effectiveDelT && (!favT || effectiveDelT >= favT)) {
+      delete favoritesMap[favId];
+      if (!deletedFavoritesMap[favId] || effectiveDelT > deletedFavoritesMap[favId]) {
+        deletedFavoritesMap[favId] = effectiveDelT;
+      }
+      dirty = true;
+      continue;
+    }
+    favoritesMap[favId] = {
+      ...favObj,
+      spotId: favObj.spotId || favId,
+      lat: toFiniteCoord(favObj.lat),
+      lng: toFiniteCoord(favObj.lng)
+    };
+  }
+
+  return dirty;
+}
+
 async function runSingleCoupleSync(customPasscode = null) {
   const passcode = (customPasscode !== null ? customPasscode : getSavedCouplePasscode()).trim();
   if (!passcode) {
@@ -566,6 +761,7 @@ async function runSingleCoupleSync(customPasscode = null) {
   const pendingDeletedVisitsSnapshot = readPendingDeletedMap(STORAGE_KEY_PENDING_DEL_VISITS);
   const pendingDeletedBooksSnapshot = readPendingDeletedMap(STORAGE_KEY_PENDING_DEL_BOOKS);
   const pendingDeletedFavsSnapshot = readPendingDeletedMap(STORAGE_KEY_PENDING_DEL_FAVS);
+  const pendingDeletedFavNamesSnapshot = readPendingDeletedMap(STORAGE_KEY_PENDING_DEL_FAV_NAMES);
 
   // 3. 現在の設定（Gemini APIキー、御朱印帳テーマなど）を取得
   const currentSettings = {
@@ -583,10 +779,11 @@ async function runSingleCoupleSync(customPasscode = null) {
   const deletedBooksMap = cloudData.deletedBooksMap || {};
   const favoritesMap = cloudData.favoritesMap || {};
   const deletedFavoritesMap = cloudData.deletedFavoritesMap || {};
+  const deletedFavoriteNamesMap = cloudData.deletedFavoriteNamesMap || {};
 
   let cloudDirty = false;
 
-  // 3b. この端末で行われた削除（御朱印・実物御朱印帳・お気に入り、オフライン時含む）をクラウド側へ確実に反映
+  // 3b. この端末で行われた削除（御朱印・実物御朱印帳、オフライン時含む）をクラウド側へ確実に反映
   const applyPendingDeletes = (pendingSnapshot, targetDataMap, targetDeletedMap, createdField) => {
     for (const [delId, delIso] of Object.entries(pendingSnapshot)) {
       if (!delId || !delIso) continue;
@@ -607,7 +804,6 @@ async function runSingleCoupleSync(customPasscode = null) {
   };
   applyPendingDeletes(pendingDeletedVisitsSnapshot, visitsMap, deletedMap, 'visitedAt');
   applyPendingDeletes(pendingDeletedBooksSnapshot, booksMap, deletedBooksMap, 'createdAt');
-  applyPendingDeletes(pendingDeletedFavsSnapshot, favoritesMap, deletedFavoritesMap, 'createdAt');
 
   // 4. 御朱印記録（visits）の双方向マージ（明示的な写真削除を尊重＆片側のみ写真追加の消失防止）
   for (const clientRec of localVisits) {
@@ -705,58 +901,18 @@ async function runSingleCoupleSync(customPasscode = null) {
     }
   }
 
-  // 6. お気に入り神社・お寺（favorites）の双方向マージ＋安全な座標正規化（null/""→0防止）
-  for (const fav of localFavorites) {
-    if (!fav || !fav.spotId) continue;
-    const normalizedFav = {
-      ...fav,
-      lat: toFiniteCoord(fav.lat),
-      lng: toFiniteCoord(fav.lng)
-    };
-    const t = normalizedFav.updatedAt || normalizedFav.createdAt || '';
-    const delT = deletedFavoritesMap[normalizedFav.spotId] || '';
-    if (delT && delT >= t) {
-      if (favoritesMap[normalizedFav.spotId]) {
-        delete favoritesMap[normalizedFav.spotId];
-        cloudDirty = true;
-      }
-      continue;
-    }
-    if (delT && t > delT) {
-      delete deletedFavoritesMap[normalizedFav.spotId];
-      cloudDirty = true;
-    }
-    const ex = favoritesMap[normalizedFav.spotId];
-    const exT = ex ? ex.updatedAt || ex.createdAt || '' : '';
-    if (
-      !ex ||
-      t > exT ||
-      (t === exT &&
-        ((normalizedFav.memo || '') !== (ex.memo || '') ||
-          (normalizedFav.prefecture || '') !== (ex.prefecture || '') ||
-          (normalizedFav.address || '') !== (ex.address || '')))
-    ) {
-      favoritesMap[normalizedFav.spotId] = normalizedFav;
-      cloudDirty = true;
-    }
-  }
-
-  // クラウドから届いたお気に入りも座標を安全に正規化して地図から漏れないようにする
-  for (const [favId, favObj] of Object.entries(favoritesMap)) {
-    if (!favObj) continue;
-    const delT = deletedFavoritesMap[favId] || '';
-    const favT = favObj.updatedAt || favObj.createdAt || '';
-    if (delT && (!favT || delT >= favT)) {
-      delete favoritesMap[favId];
-      cloudDirty = true;
-      continue;
-    }
-    favoritesMap[favId] = {
-      ...favObj,
-      spotId: favObj.spotId || favId,
-      lat: toFiniteCoord(favObj.lat),
-      lng: toFiniteCoord(favObj.lng)
-    };
+  // 6. お気に入り神社・お寺（favorites）の双方向マージ＋spotId・社寺名ベース削除墓石の統合＋座標正規化
+  if (
+    reconcileFavoritesWithTombstones({
+      localFavorites,
+      favoritesMap,
+      deletedFavoritesMap,
+      deletedFavoriteNamesMap,
+      pendingDeletedFavsSnapshot,
+      pendingDeletedFavNamesSnapshot
+    })
+  ) {
+    cloudDirty = true;
   }
 
   // 7. 設定（APIキー・モデル・表紙テーマ・タイトル）のタイムスタンプ考慮マージ
@@ -809,6 +965,7 @@ async function runSingleCoupleSync(customPasscode = null) {
   const latestPendingDelVisits = readPendingDeletedMap(STORAGE_KEY_PENDING_DEL_VISITS);
   const latestPendingDelBooks = readPendingDeletedMap(STORAGE_KEY_PENDING_DEL_BOOKS);
   const latestPendingDelFavs = readPendingDeletedMap(STORAGE_KEY_PENDING_DEL_FAVS);
+  const latestPendingDelFavNames = readPendingDeletedMap(STORAGE_KEY_PENDING_DEL_FAV_NAMES);
 
   const latestLocalVisits = await db.visits.toArray();
   const latestLocalVisitMap = new Map(latestLocalVisits.map((v) => [v.spotId, v]));
@@ -826,6 +983,9 @@ async function runSingleCoupleSync(customPasscode = null) {
     ) ||
     Object.keys(latestPendingDelFavs).some(
       (id) => latestPendingDelFavs[id] !== pendingDeletedFavsSnapshot[id]
+    ) ||
+    Object.keys(latestPendingDelFavNames).some(
+      (key) => latestPendingDelFavNames[key] !== pendingDeletedFavNamesSnapshot[key]
     );
 
   // 8. 先にローカルIndexedDBへ反映（23MB受信直後に即座に写真を表示！大容量アップロード待ちで失敗するのを防止）
@@ -863,19 +1023,22 @@ async function runSingleCoupleSync(customPasscode = null) {
     await db.books.bulkDelete(safeDeleteBookIds);
   }
 
-  const safeDeleteFavoriteIds = Object.entries(deletedFavoritesMap)
-    .filter(([id, delIso]) => {
-      if (favoritesMap[id]) return false;
-      const latest = latestLocalFavMap.get(id);
-      if (!latest) return false;
+  const safeDeleteFavoriteIds = latestLocalFavs
+    .filter((latest) => {
+      if (!latest || !latest.spotId) return false;
+      if (favoritesMap[latest.spotId]) return false;
+      const delById = deletedFavoritesMap[latest.spotId] || '';
+      const delByName = getFavoriteNameDeleteTime(latest, deletedFavoriteNamesMap);
+      const effectiveDelIso = delByName > delById ? delByName : delById;
+      if (!effectiveDelIso) return false;
       const localTime = latest.updatedAt || latest.createdAt || '';
-      if (localTime && delIso && localTime > delIso) {
+      if (localTime && localTime > effectiveDelIso) {
         localMutatedDuringSync = true;
         return false;
       }
       return true;
     })
-    .map(([id]) => id);
+    .map((latest) => latest.spotId);
   if (safeDeleteFavoriteIds.length > 0) {
     await db.favorites.bulkDelete(safeDeleteFavoriteIds);
   }
@@ -922,14 +1085,19 @@ async function runSingleCoupleSync(customPasscode = null) {
 
   const mergedFavoritesList = Object.values(favoritesMap);
   const safeFavoritesToPut = mergedFavoritesList.filter((syncedFav) => {
+    const syncedTime = syncedFav.updatedAt || syncedFav.createdAt || '';
     if (latestPendingDelFavs[syncedFav.spotId]) {
+      localMutatedDuringSync = true;
+      return false;
+    }
+    const pendingNameDelIso = getFavoriteNameDeleteTime(syncedFav, latestPendingDelFavNames);
+    if (pendingNameDelIso && (!syncedTime || pendingNameDelIso >= syncedTime)) {
       localMutatedDuringSync = true;
       return false;
     }
     const latest = latestLocalFavMap.get(syncedFav.spotId);
     if (!latest) return true;
     const latestTime = latest.updatedAt || latest.createdAt || '';
-    const syncedTime = syncedFav.updatedAt || syncedFav.createdAt || '';
     if (latestTime && syncedTime && latestTime > syncedTime) {
       localMutatedDuringSync = true;
       return false;
@@ -969,6 +1137,7 @@ async function runSingleCoupleSync(customPasscode = null) {
       deletedBooksMap,
       favoritesMap,
       deletedFavoritesMap,
+      deletedFavoriteNamesMap,
       settings: mergedSettings,
       updatedAt: new Date().toISOString()
     };
@@ -979,6 +1148,7 @@ async function runSingleCoupleSync(customPasscode = null) {
   clearSyncedPendingDeletes(STORAGE_KEY_PENDING_DEL_VISITS, pendingDeletedVisitsSnapshot);
   clearSyncedPendingDeletes(STORAGE_KEY_PENDING_DEL_BOOKS, pendingDeletedBooksSnapshot);
   clearSyncedPendingDeletes(STORAGE_KEY_PENDING_DEL_FAVS, pendingDeletedFavsSnapshot);
+  clearSyncedPendingDeletes(STORAGE_KEY_PENDING_DEL_FAV_NAMES, pendingDeletedFavNamesSnapshot);
 
   // 同期中にユーザーが新しいメモ保存や削除を行っていた場合、そのまま次回の同期を自動予約してクラウドにも確実に反映する
   if (localMutatedDuringSync) {
