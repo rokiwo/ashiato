@@ -16,25 +16,66 @@ import {
   buildDefaultSampleGoshuin
 } from '../services/shrineSearchService.js';
 
-export function buildGoshuinGeminiPrompt(conditionText = '') {
+export function formatVisitedSpotsForPrompt(visitedRecords = []) {
+  if (!Array.isArray(visitedRecords) || visitedRecords.length === 0) return [];
+  const seen = new Set();
+  const entries = [];
+  for (const rec of visitedRecords) {
+    if (!rec || !rec.visited) continue;
+    const rawName = String(rec.name || '').trim();
+    if (!rawName) continue;
+    const pref = extractPrefectureFromSpot(rec);
+    const validPref = pref && pref !== '未分類' ? pref : '';
+    const normKey = `${validPref}::${rawName.replace(/[\s\u3000]+/g, '')}`;
+    if (seen.has(normKey)) continue;
+    seen.add(normKey);
+    const shortPref = validPref
+      ? validPref === '北海道'
+        ? '北海道'
+        : validPref.replace(/[都府県]$/, '')
+      : '';
+    entries.push(shortPref ? `${rawName}(${shortPref})` : rawName);
+  }
+  return entries;
+}
+
+export function buildGoshuinGeminiPrompt(conditionText = '', visitedRecords = []) {
   const cond = String(conditionText || '').trim();
   const condBlock = cond
     ? `【調べる条件】\n${cond}`
     : '【調べる条件】\n';
+  const visitedEntries = formatVisitedSpotsForPrompt(visitedRecords);
+  const visitedBlock =
+    visitedEntries.length > 0
+      ? `\n【参考：アプリ記録済みの参拝済み社寺一覧（${visitedEntries.length}社寺）】\n${visitedEntries.join('、')}\n`
+      : '';
+  const excludeRuleLine =
+    visitedEntries.length > 0
+      ? '・Googleドライブ（@Google ドライブ）の「02_御朱印バックアップ」フォルダ内（goshuin_latest.json および 御朱印写真 フォルダ）と、下の【参考：アプリ記録済みの参拝済み社寺一覧】を確認し、そこに入っている社寺はすべて除外して、未参拝の社寺のみを候補に出してください。'
+      : '・Googleドライブ（@Google ドライブ）の「02_御朱印バックアップ」フォルダ内（goshuin_latest.json および 御朱印写真 フォルダ）を確認し、そこに入っている社寺はすべて除外して、未参拝の社寺のみを候補に出してください。';
 
   return `行きたい神社・お寺を調べて、「御朱印めぐりアプリ」へ1タップで取り込める形式で出力してください。
 
+【最重要：最初に必ず確認するルール】
+・社寺の候補を出す前に、必ず最初に次の1点を確認してください（長い前置きは不要）。
+  「これまで行ったことがある神社・お寺（Googleドライブ記録済み）は除外しますか？それとも含めますか？」
+・下の【調べる条件】が空欄のときは、「どのエリア・条件で探しますか？（例：〇〇市周辺で5件、駐車場あり、切り絵御朱印など）」とあわせて2行以内で短く聞いてください。
+・すでに【調べる条件】の中に「行ったことないところ」「未参拝のみ」「参拝済みも含める」など明確な指定がある場合は、聞き返さずそのまま調査に進んでください。
+
+【「参拝済みを除外する（行ったことのない所のみ）」が選ばれた場合のルール】
+${excludeRuleLine}
+・社寺名の表記ゆれ（例：神社／大社／神宮、旧字体・新字体など）も同じ社寺とみなして除外してください。
+
 【出力ルール】
 ・ゴール・成功の判定方法・理由・代替案・失敗しやすい点などの形式的なテンプレ見出しや長い前置きは一切書かず、スマホで読みやすく簡潔に案内してください。
-・もし下の【調べる条件】が空欄のときは、長い説明はせず「どのエリア・条件で探しますか？（例：〇〇市周辺で5件、駐車場あり、切り絵御朱印など）」と1〜2行だけ短く聞いてください。
-・条件があるときは、各社寺の特徴を簡潔に案内したあと、末尾に必ず以下の \`\`\`text コードブロックを1つだけ出力してください（枠内に太字や余計な説明は混ぜないこと）。
+・候補を出力するときは、各社寺の特徴を簡潔に案内したあと、末尾に必ず以下の \`\`\`text コードブロックを1つだけ出力してください（枠内に太字や余計な説明は混ぜないこと）。
 ・各行は「- 正式名称 | 神社 または お寺 | 都道府県からの正確な住所 | 緯度,経度 | 行く前メモ（受付時間・駐車場・限定御朱印など）」の形式にしてください（緯度経度が不確かな場合は空欄 \`| |\` でOK）。
 
 \`\`\`text
 # [御朱印マップ]
 - 出雲大社 | 神社 | 島根県出雲市大社町杵築東195 | 35.4019,132.6855 | 受付8:30-16:30 / 無料駐車場あり
 \`\`\`
-
+${visitedBlock}
 ${condBlock}`;
 }
 

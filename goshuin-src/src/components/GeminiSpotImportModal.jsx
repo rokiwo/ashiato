@@ -74,7 +74,7 @@ export default function GeminiSpotImportModal({
   };
 
   const handleCopyPromptAndOpenGemini = async () => {
-    const promptText = buildGoshuinGeminiPrompt(searchCondition);
+    const promptText = buildGoshuinGeminiPrompt(searchCondition, allVisits);
     try {
       await navigator.clipboard.writeText(promptText);
       emitToast(
@@ -93,7 +93,7 @@ export default function GeminiSpotImportModal({
   };
 
   const handleCopyPromptOnly = async () => {
-    const promptText = buildGoshuinGeminiPrompt(searchCondition);
+    const promptText = buildGoshuinGeminiPrompt(searchCondition, allVisits);
     try {
       await navigator.clipboard.writeText(promptText);
       emitToast('📋 Gemini用プロンプトをコピーしました');
@@ -299,7 +299,7 @@ export default function GeminiSpotImportModal({
               </button>
             </div>
             <p className="text-[10px] text-sumi-muted leading-relaxed">
-              ※ 上にエリアや条件を入れておくと、Geminiに貼って送るだけで1発でリスト＋コードブロックが返ります。
+              ※ Geminiへ貼って送ると、最初に「これまで行った社寺（ドライブ＆アプリ記録済み）を除外するか・含めるか」を確認してから候補を出してくれます。
             </p>
           </div>
 

@@ -329,7 +329,7 @@
     return {
       format: 'ashiato_full_backup_v1',
       appName: 'あしあと',
-      version: 'v9.0.8',
+      version: 'v9.0.9',
       exportedAt: new Date().toISOString(),
       owner: who,
       hubConfig: cur,
@@ -352,7 +352,7 @@
     return {
       format: 'ashiato_personal_drive_backup_v1',
       appName: 'あしあと',
-      version: 'v9.0.8',
+      version: 'v9.0.9',
       owner: who,
       exportedAt: new Date().toISOString(),
       kakeiboStore: kStore || null,
@@ -5298,7 +5298,7 @@
       if (goshuinFrame) {
         const curSrc = goshuinFrame.getAttribute('src');
         if (!curSrc) {
-          const base = goshuinFrame.getAttribute('data-src') || './apps/goshuin/index.html?v=9.0.8';
+          const base = goshuinFrame.getAttribute('data-src') || './apps/goshuin/index.html?v=9.0.9';
           const target = wantImport
             ? (base.includes('?') ? `${base}&openImport=1` : `${base}?openImport=1`)
             : base;
@@ -5367,6 +5367,56 @@
   // =========================================================
   // ⛩️ ホーム：御朱印めぐり（件数サマリー ＋ Geminiで調べて即登録）
   // =========================================================
+  let cachedHomeVisitedSpots = [];
+
+  const HOME_GOSHUIN_PREFS = [
+    '北海道', '青森県', '岩手県', '宮城県', '秋田県', '山形県', '福島県',
+    '茨城県', '栃木県', '群馬県', '埼玉県', '千葉県', '東京都', '神奈川県',
+    '新潟県', '富山県', '石川県', '福井県', '山梨県', '長野県', '岐阜県', '静岡県', '愛知県',
+    '三重県', '滋賀県', '京都府', '大阪府', '兵庫県', '奈良県', '和歌山県',
+    '鳥取県', '島根県', '岡山県', '広島県', '山口県',
+    '徳島県', '香川県', '愛媛県', '高知県',
+    '福岡県', '佐賀県', '長崎県', '熊本県', '大分県', '宮崎県', '鹿児島県', '沖縄県'
+  ];
+
+  function extractHomeGoshuinPref(rec) {
+    if (!rec) return '';
+    const rawPref = String(rec.prefecture || '').trim();
+    if (rawPref && HOME_GOSHUIN_PREFS.includes(rawPref)) return rawPref;
+    const addr = String(rec.address || '').replace(/^〒\s*\d{3}-?\d{4}\s*/, '').trim();
+    if (addr) {
+      let earliest = '';
+      let earliestIdx = Infinity;
+      for (const p of HOME_GOSHUIN_PREFS) {
+        const idx = addr.indexOf(p);
+        if (idx !== -1 && idx < earliestIdx) {
+          earliestIdx = idx;
+          earliest = p;
+        }
+      }
+      if (earliest) return earliest;
+    }
+    return '';
+  }
+
+  function formatHomeVisitedSpotsForPrompt(visits = []) {
+    if (!Array.isArray(visits) || visits.length === 0) return [];
+    const seen = new Set();
+    const list = [];
+    for (const v of visits) {
+      if (!v || !v.visited) continue;
+      const name = String(v.name || '').trim();
+      if (!name) continue;
+      const pref = extractHomeGoshuinPref(v);
+      const normKey = `${pref}::${name.replace(/[\s\u3000]+/g, '')}`;
+      if (seen.has(normKey)) continue;
+      seen.add(normKey);
+      const shortPref = pref ? (pref === '北海道' ? '北海道' : pref.replace(/[都府県]$/, '')) : '';
+      list.push(shortPref ? `${name}(${shortPref})` : name);
+    }
+    return list;
+  }
+
   async function renderHomeGoshuinCardStats() {
     const statEl = document.getElementById('dashGoshuinStatText');
     if (!statEl || typeof indexedDB === 'undefined') return;
@@ -5386,6 +5436,7 @@
           }
         });
         const [visits, favorites] = await Promise.all([readAll('visits'), readAll('favorites')]);
+        cachedHomeVisitedSpots = formatHomeVisitedSpotsForPrompt(visits);
         const visitedCount = visits.filter((v) => v && v.visited).length;
         const favCount = favorites.length;
         statEl.textContent = `⛩️ 参拝済 ${visitedCount}社寺 ・ ★行きたい ${favCount}件`;
@@ -5395,31 +5446,51 @@
     } catch (ignore) {}
   }
 
-  function buildHomeGoshuinGeminiPrompt(conditionText = '') {
+  function buildHomeGoshuinGeminiPrompt(conditionText = '', visitedEntries = cachedHomeVisitedSpots) {
     const cond = String(conditionText || '').trim();
     const condBlock = cond ? `【調べる条件】\n${cond}` : '【調べる条件】\n';
-    return [
+    const safeVisited = Array.isArray(visitedEntries) ? visitedEntries : [];
+    const excludeRuleLine =
+      safeVisited.length > 0
+        ? '・Googleドライブ（@Google ドライブ）の「02_御朱印バックアップ」フォルダ内（goshuin_latest.json および 御朱印写真 フォルダ）と、下の【参考：アプリ記録済みの参拝済み社寺一覧】を確認し、そこに入っている社寺はすべて除外して、未参拝の社寺のみを候補に出してください。'
+        : '・Googleドライブ（@Google ドライブ）の「02_御朱印バックアップ」フォルダ内（goshuin_latest.json および 御朱印写真 フォルダ）を確認し、そこに入っている社寺はすべて除外して、未参拝の社寺のみを候補に出してください。';
+    const lines = [
       '行きたい神社・お寺を調べて、「御朱印めぐりアプリ」へ1タップで取り込める形式で出力してください。',
+      '',
+      '【最重要：最初に必ず確認するルール】',
+      '・社寺の候補を出す前に、必ず最初に次の1点を確認してください（長い前置きは不要）。',
+      '  「これまで行ったことがある神社・お寺（Googleドライブ記録済み）は除外しますか？それとも含めますか？」',
+      '・下の【調べる条件】が空欄のときは、「どのエリア・条件で探しますか？（例：〇〇市周辺で5件、駐車場あり、切り絵御朱印など）」とあわせて2行以内で短く聞いてください。',
+      '・すでに【調べる条件】の中に「行ったことないところ」「未参拝のみ」「参拝済みも含める」など明確な指定がある場合は、聞き返さずそのまま調査に進んでください。',
+      '',
+      '【「参拝済みを除外する（行ったことのない所のみ）」が選ばれた場合のルール】',
+      excludeRuleLine,
+      '・社寺名の表記ゆれ（例：神社／大社／神宮、旧字体・新字体など）も同じ社寺とみなして除外してください。',
       '',
       '【出力ルール】',
       '・ゴール・成功の判定方法・理由・代替案・失敗しやすい点などの形式的なテンプレ見出しや長い前置きは一切書かず、スマホで読みやすく簡潔に案内してください。',
-      '・もし下の【調べる条件】が空欄のときは、長い説明はせず「どのエリア・条件で探しますか？（例：〇〇市周辺で5件、駐車場あり、切り絵御朱印など）」と1〜2行だけ短く聞いてください。',
-      '・条件があるときは、各社寺の特徴を簡潔に案内したあと、末尾に必ず以下の ```text コードブロックを1つだけ出力してください（枠内に太字や余計な説明は混ぜないこと）。',
+      '・候補を出力するときは、各社寺の特徴を簡潔に案内したあと、末尾に必ず以下の ```text コードブロックを1つだけ出力してください（枠内に太字や余計な説明は混ぜないこと）。',
       '・各行は「- 正式名称 | 神社 または お寺 | 都道府県からの正確な住所 | 緯度,経度 | 行く前メモ（受付時間・駐車場・限定御朱印など）」の形式にしてください（緯度経度が不確かな場合は空欄 `| |` でOK）。',
       '',
       '```text',
       '# [御朱印マップ]',
       '- 出雲大社 | 神社 | 島根県出雲市大社町杵築東195 | 35.4019,132.6855 | 受付8:30-16:30 / 無料駐車場あり',
-      '```',
-      '',
-      condBlock
-    ].join('\n');
+      '```'
+    ];
+    if (safeVisited.length > 0) {
+      lines.push('');
+      lines.push(`【参考：アプリ記録済みの参拝済み社寺一覧（${safeVisited.length}社寺）】`);
+      lines.push(safeVisited.join('、'));
+    }
+    lines.push('');
+    lines.push(condBlock);
+    return lines.join('\n');
   }
 
   async function handleHomeGoshuinAskGemini() {
     const input = document.getElementById('homeGoshuinConditionInput');
     const cond = String(input ? input.value : '').trim();
-    const promptText = buildHomeGoshuinGeminiPrompt(cond);
+    const promptText = buildHomeGoshuinGeminiPrompt(cond, cachedHomeVisitedSpots);
     const copied = await copyHubClipboardText(promptText);
     const geminiUrl = 'https://gemini.google.com/app';
     let opened = null;
@@ -7401,22 +7472,22 @@
     // 📜 GASコード・Geminiスキルのコピー・ダウンロード（アコーディオン展開時に遅延先読み→iPhoneでも確実にワンタップコピー）
     const GAS_SOURCES = {
       main: {
-        url: './gas/ashiato_main_gas.gs?v=9.0.8',
+        url: './gas/ashiato_main_gas.gs?v=9.0.9',
         filename: 'ashiato_main_gas.gs',
         label: 'あしあと統合GAS'
       },
       paircal: {
-        url: './gas/paircal_sync_gas.gs?v=9.0.8',
+        url: './gas/paircal_sync_gas.gs?v=9.0.9',
         filename: 'paircal_sync_gas.gs',
         label: 'ペアカレ同期GAS'
       },
       skill: {
-        url: './gas/paircal_gemini_unified_skill.md?v=9.0.8',
+        url: './gas/paircal_gemini_unified_skill.md?v=9.0.9',
         filename: 'paircal_gemini_unified_skill.md',
         label: 'Gemini統合スキル'
       },
       personalBackup: {
-        url: './gas/ashiato_personal_backup_gas.gs?v=9.0.8',
+        url: './gas/ashiato_personal_backup_gas.gs?v=9.0.9',
         filename: 'ashiato_personal_backup_gas.gs',
         label: '個人ドライブ自動バックアップGAS'
       }
